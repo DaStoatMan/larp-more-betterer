@@ -1,5 +1,5 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
+//! local and active; local durable add-ons follow the launcher preferences. What
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -91,7 +91,7 @@ extern "system" fn associated_products_async(
     offline(block, "associated products")
 }
 
-/// The user owns no add-ons: an empty query.
+/// No online collection is available. Individual durables are queried separately.
 extern "system" fn entitled_products_async(
     _: This,
     _: Handle,
@@ -151,6 +151,25 @@ fn first_ask(store_id: &str) -> bool {
         .is_ok_and(|mut asked| asked.insert(store_id.to_owned()))
 }
 
+// The two Home switches from the offline v0.8.1 runtime. Snapshot them once
+// per launch so a settings save cannot change an outstanding licence.
+const ADDONS: [(&str, &str); 2] = [
+    ("9PN4LLBR8RCH", "ultimate_edition"),
+    ("9PLVSSH8849X", "vice_city_pack"),
+];
+
+fn addon_enabled(store_id: &str) -> bool {
+    use crate::settings::lmb_config::{self, LmbDocument};
+    static ENABLED: std::sync::OnceLock<[bool; ADDONS.len()]> = std::sync::OnceLock::new();
+    let Some(index) = ADDONS.iter().position(|(id, _)| id.eq_ignore_ascii_case(store_id)) else {
+        return false;
+    };
+    ENABLED.get_or_init(|| {
+        let doc = lmb_config::active_path().and_then(|path| LmbDocument::load_file(&path).ok());
+        ADDONS.map(|(_, key)| doc.as_ref().and_then(|d| d.get_bool("addons", key)).unwrap_or(false))
+    })[index]
+}
+
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
@@ -158,10 +177,11 @@ extern "system" fn license_for_durables_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let store_id = text(store_id).unwrap_or_default();
+    let enabled = addon_enabled(&store_id);
     if first_ask(&store_id) {
-        tracing::info!(store_id, "store: durable licence asked, not owned");
+        tracing::info!(store_id, enabled, "store: offline durable licence asked");
     }
-    license_for(false, block)
+    license_for(enabled, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -446,12 +466,43 @@ mod tests {
     }
 
     #[test]
-    fn durable_licences_are_never_valid() {
+    fn unknown_durables_are_never_valid() {
         assert!(licence_valid(|block| license_for(true, block)));
         for id in ["9ZZTESTADDON", "9zztestaddon", "*", ",", ""] {
             let store_id = std::ffi::CString::new(id).unwrap();
             let ask = |block| license_for_durables_async(std::ptr::null(), std::ptr::null(), store_id.as_ptr(), block);
             assert!(!licence_valid(ask), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn launcher_addons_reach_the_offline_store_independently() {
+        use crate::settings::lmb_config;
+        const CHILD: &str = "LARP_TEST_ADDON_MASK";
+        let Ok(mask) = std::env::var(CHILD) else {
+            for mask in 0..=4 {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("launcher_addons_reach_the_offline_store_independently")
+                    .env(CHILD, mask.to_string())
+                    .env("LARP_OWNED", "9PN4LLBR8RCH,9PLVSSH8849X")
+                    .status().unwrap();
+                assert!(status.success(), "mask {mask}");
+            }
+            return;
+        };
+        let mask: u8 = mask.parse().unwrap();
+        let path = std::env::temp_dir().join(format!("larp-addons-{}.toml", std::process::id()));
+        if mask != 4 {
+            std::fs::write(&path, format!("[addons]\nultimate_edition = {}\nvice_city_pack = {}\nextra_ids = [\"9ZZTESTADDON\"]\n", mask & 1 != 0, mask & 2 != 0)).unwrap();
+        }
+        lmb_config::set_active_path(Some(path.clone()));
+        for (id, expected) in [("9PN4LLBR8RCH", mask & 1 != 0), ("9plvssh8849x", mask & 2 != 0), ("9ZZTESTADDON", false)] {
+            let store_id = std::ffi::CString::new(id).unwrap();
+            let ask = |block| license_for_durables_async(std::ptr::null(), std::ptr::null(), store_id.as_ptr(), block);
+            assert_eq!(licence_valid(ask), expected, "{id}");
+        }
+        if mask != 4 {
+            std::fs::remove_file(path).unwrap();
         }
     }
 
