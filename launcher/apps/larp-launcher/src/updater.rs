@@ -1862,6 +1862,37 @@ fn update_dll_hash(path: &Path) -> Result<Option<String>> {
     }
 }
 
+fn same_file_contents(a: &Path, b: &Path) -> Result<bool> {
+    use std::io::Read;
+
+    let open = |path: &Path| -> Result<Option<fs::File>> {
+        match fs::File::open(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("Open {}", path.display())),
+        }
+    };
+    let (Some(mut fa), Some(mut fb)) = (open(a)?, open(b)?) else {
+        return Ok(false);
+    };
+    let mut remaining = fa.metadata()?.len();
+    if remaining != fb.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut ba = vec![0u8; STREAM_CHUNK_BYTES];
+    let mut bb = vec![0u8; STREAM_CHUNK_BYTES];
+    while remaining > 0 {
+        let want = remaining.min(STREAM_CHUNK_BYTES as u64) as usize;
+        fa.read_exact(&mut ba[..want])?;
+        fb.read_exact(&mut bb[..want])?;
+        if ba[..want] != bb[..want] {
+            return Ok(false);
+        }
+        remaining -= want as u64;
+    }
+    Ok(true)
+}
+
 fn is_tools_dll(rel: &Path, name: &str) -> bool {
     use crate::native_setup::TOOLS_DIR;
 
@@ -2193,9 +2224,30 @@ where
     paths.sort();
     report.plan = plan_native_update(root, &files, &paths)?;
 
+    // Leave byte-identical targets alone. Besides avoiding needless I/O, this
+    // keeps updates working when a runtime DLL shipped beside the launcher
+    // (for example vcruntime140.dll) is already loaded and locked by this
+    // process; a newer launcher built with the static CRT no longer maps it.
+    let mut unchanged = BTreeSet::new();
+    for rel in &paths {
+        let staged = inside(&files, rel)?;
+        if !staged.is_file() {
+            continue;
+        }
+        let dst = update_target(root, rel)?;
+        if dst.is_file() && same_file_contents(&staged, &dst)? {
+            unchanged.insert(rel.clone());
+        }
+    }
+    let changed: Vec<PathBuf> = paths
+        .iter()
+        .filter(|rel| !unchanged.contains(*rel))
+        .cloned()
+        .collect();
+
     // Determine whether one of the target files is the currently running launcher binary.
     let mut self_rel: Option<PathBuf> = None;
-    for rel in &paths {
+    for rel in &changed {
         let dst = update_target(root, rel)?;
         let is_self = running_exe.is_some_and(|run| paths_refer_to_same_file(&dst, run));
         if is_self {
@@ -2225,7 +2277,7 @@ where
 
     // Order swaps: ordinary files first, then running launcher via `.old` rename,
     // and `bin/version.json` LAST so an interrupted update never advertises the new version.
-    let mut ordered_paths: Vec<PathBuf> = paths
+    let mut ordered_paths: Vec<PathBuf> = changed
         .iter()
         .filter(|rel| self_rel.as_ref() != Some(*rel) && !is_version_manifest_rel(rel))
         .cloned()
@@ -2233,7 +2285,7 @@ where
     if let Some(sr) = &self_rel {
         ordered_paths.push(sr.clone());
     }
-    for rel in &paths {
+    for rel in &changed {
         if self_rel.as_ref() != Some(rel) && is_version_manifest_rel(rel) {
             ordered_paths.push(rel.clone());
         }
@@ -3840,6 +3892,56 @@ mod tests {
         cleanup_old_binaries(root);
         assert!(!root.join("larp-launcher.exe.old").exists());
         assert_eq!(fs::read(&launcher)?, b"new-launcher-exe");
+        Ok(())
+    }
+
+    #[test]
+    fn identical_locked_runtime_dll_and_launcher_are_left_untouched() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path();
+        fs::create_dir_all(root.join("bin"))?;
+        let launcher = root.join("larp-launcher.exe");
+        fs::write(&launcher, b"same-launcher")?;
+        fs::write(root.join("vcruntime140.dll"), b"same-runtime")?;
+        fs::write(root.join("bin/larp.exe"), b"old-engine")?;
+        fs::write(root.join("bin/version.json"), br#"{"version":"v0.7.0"}"#)?;
+        let zip_bytes = custom_archive(&[
+            ("release/larp-launcher.exe", b"same-launcher".as_slice()),
+            ("release/vcruntime140.dll", b"same-runtime".as_slice()),
+            ("release/bin/larp.exe", b"new-engine".as_slice()),
+            (
+                "release/bin/version.json",
+                br#"{"version":"v0.7.1"}"#.as_slice(),
+            ),
+        ])?;
+        let touched = std::cell::RefCell::new(Vec::new());
+        let mut cursor = std::io::Cursor::new(&zip_bytes);
+        let report = apply_staged_update_reader(
+            root,
+            &mut cursor,
+            None,
+            Some(&launcher),
+            None,
+            |src, dst| {
+                touched.borrow_mut().push(dst.to_path_buf());
+                fs::rename(src, dst)
+            },
+            |src, dst| fs::rename(src, dst),
+        )?;
+        let touched = touched.into_inner();
+        assert!(
+            touched
+                .iter()
+                .all(|p| p.ends_with("bin/larp.exe") || p.ends_with("bin/version.json")),
+            "{touched:?}"
+        );
+        assert_eq!(report.files_updated, 2);
+        assert!(!report.awaiting_exit);
+        assert!(report.relaunch_exe.is_none());
+        assert_eq!(fs::read(root.join("vcruntime140.dll"))?, b"same-runtime");
+        assert_eq!(fs::read(&launcher)?, b"same-launcher");
+        assert!(!root.join("larp-launcher.exe.old").exists());
+        assert_eq!(fs::read(root.join("bin/larp.exe"))?, b"new-engine");
         Ok(())
     }
 
