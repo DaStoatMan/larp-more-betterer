@@ -1497,6 +1497,7 @@ static MENU_BOOL_KEYS: &[(&str, &str, &str, bool)] = &[
     ("graphics", "heatwave", "heatwave", true),
     ("graphics", "vignette", "vignette", true),
     ("graphics", "aim_vignette", "aim_vignette", true),
+    ("graphics", "full_reflections", "full_reflections", false),
     ("graphics", "weather_fix", "weather_fix", true),
     ("graphics", "rain_fix", "rain_fix", true),
     ("graphics", "rt_gi_ultra", "rt_gi_ultra", false),
@@ -2303,6 +2304,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     }
     if doc.get_bool("graphics", "rt_gi_ultra").unwrap_or(false) {
         push("LARP_RT_GI_ULTRA", "1".to_owned());
+    }
+    if let Some(full) = doc.get_bool("graphics", "full_reflections") {
+        push("LARP_FULL_REFLECTIONS", if full { "1" } else { "0" }.to_owned());
     }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
@@ -3942,6 +3946,24 @@ vignette = true
         let float_plan = build_startup_plan(&float_doc, false);
         let val = float_plan.menu_vars.iter().rev().find(|(n, _)| *n == "LARP_DS_SPEAKER_GAIN_DB").map(|(_, v)| v.as_str());
         assert_eq!(val, Some("12"));
+    }
+
+    #[test]
+    fn full_reflections_round_trips_and_exports_only_an_explicit_startup_choice() {
+        const VAR: &str = "LARP_FULL_REFLECTIONS";
+        let mut doc = LmbDocument::new();
+        assert!(!build_startup_plan(&doc, false).menu_vars.iter().any(|(key, _)| *key == VAR));
+        for (token, expected) in [(Some("1"), true), (None, false)] {
+            set_menu_value(&mut doc, "full_reflections", token);
+            let saved = LmbDocument::parse(&doc.serialize());
+            let value = if expected { "1" } else { "0" };
+            assert_eq!(saved.get_bool("graphics", "full_reflections"), Some(expected));
+            assert_eq!(read_menu_values(&saved).get("full_reflections").map(String::as_str), Some(value));
+            let plan = build_startup_plan(&saved, false);
+            let export = StartupEnv::Menu(VAR, value.to_owned());
+            assert!(plan.resolve(|_| false).contains(&export));
+            assert!(!plan.resolve(|key| key == VAR).contains(&export));
+        }
     }
 
     #[test]

@@ -292,6 +292,30 @@ fn the_legacy_audio_clamp_starts_off_and_stays_saved_where_the_game_reads_it() -
 }
 
 #[test]
+fn full_reflections_is_visible_and_persists_across_launcher_sessions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    installation(root)?;
+    let row = key("full_reflections");
+    let mut a = open(root)?;
+    let page = PAGES.into_iter().find(|p| p.section() == Some(ROWS[row].section)).unwrap();
+    a.goto(page);
+    assert!(a.items().contains(&Item::Row(row)));
+    assert_eq!(ROWS[row].value(&a.cfg.document()), "off");
+    assert_eq!(ROWS[row].help, "Takes effect on game restart.");
+    a.set_row(row, "on")?;
+    a.commit()?;
+    drop(a);
+    let mut a = open(root)?;
+    assert_eq!(ROWS[row].value(&a.cfg.document()), "on");
+    a.set_row(row, "off")?;
+    a.commit()?;
+    drop(a);
+    assert_eq!(ROWS[row].value(&open(root)?.cfg.document()), "off");
+    Ok(())
+}
+
+#[test]
 fn templates_apply_detect_custom_and_round_trip_portably() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = app(dir.path())?;

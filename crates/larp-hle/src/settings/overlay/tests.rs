@@ -1169,6 +1169,20 @@ fn aim_vignette_waits_for_restart_in_overlay() {
 }
 
 #[test]
+fn full_reflections_waits_for_restart_in_overlay() {
+    let dir = scratch("full-reflections");
+    let mut s = fresh(dir.join("settings.ini"));
+    let id = SettingId::FullReflections;
+    assert_eq!(super::shown(&s, id), Some(value::OFF));
+    assert_eq!(super::timing(&s, id), Takes::Start);
+    assert_eq!(change(&mut s, id, value::ON), Ok(Takes::Start));
+    assert_eq!(super::shown(&s, id), Some(value::ON));
+    assert_eq!(kept_text("full_reflections", Some(Some(" yes ".into())), None).as_deref(), Some("1"));
+    assert_eq!(kept_text("full_reflections", Some(Some(" OFF ".into())), Some("1".into())).as_deref(), Some("0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn rain_fix_applies_live_and_weather_fix_waits_for_restart_in_overlay() {
     use super::{shown, timing};
     let prev_rain = super::super::rain_fix_enabled();

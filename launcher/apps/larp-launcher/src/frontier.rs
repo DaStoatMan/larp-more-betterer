@@ -2209,6 +2209,11 @@ pub fn v07_env(root: &Path, cfg: &LmbConfig, host: &Host) -> Result<(Map<String>
         "LARP_DATA_DIR".into(),
         root.join("data").to_string_lossy().into_owned(),
     )]);
+    for key in ["LARP_WEATHER_SMOOTH", "LARP_FULL_REFLECTIONS"] {
+        if let Some(value) = host.inherited.get(key).filter(|value| !value.trim().is_empty()) {
+            out.insert(key.into(), value.clone());
+        }
+    }
     if let Some(cache_dir) = cache_source.child_env_path() {
         out.insert(
             "LARP_CACHE_DIR".into(),
@@ -4319,6 +4324,34 @@ fn v07_env_exports_only_paths_shader_controls_guards_and_overrides() -> Result<(
         ["LARP_DATA_DIR", "LARP_HDR"]
     );
     assert_eq!(vars["LARP_HDR"], "1");
+    Ok(())
+}
+
+#[test]
+fn v07_passes_classic_weather_and_reflection_overrides() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut cfg = LmbConfig::default();
+    let stock_pipeline = pipeline_intent(&cfg.document(), &cfg.overrides);
+    cfg.edit_document(|doc| {
+        doc.set("graphics", "full_reflections", larp_settings_core::toml::LmbValue::Bool(true));
+    });
+    let host = Host {
+        inherited: Map::from([
+            ("LARP_FULL_REFLECTIONS".into(), "0".into()),
+            ("LARP_WEATHER_SMOOTH".into(), "0".into()),
+        ]),
+        ..Default::default()
+    };
+    let (vars, _) = v07_env(dir.path(), &cfg, &host)?;
+    assert_eq!(vars["LARP_FULL_REFLECTIONS"], "0");
+    assert_eq!(vars["LARP_WEATHER_SMOOTH"], "0");
+
+    cfg.overrides.insert("LARP_FULL_REFLECTIONS".into(), "1".into());
+    cfg.overrides.insert("LARP_WEATHER_SMOOTH".into(), "".into());
+    let (vars, _) = v07_env(dir.path(), &cfg, &host)?;
+    assert_eq!(vars["LARP_FULL_REFLECTIONS"], "1");
+    assert!(!vars.contains_key("LARP_WEATHER_SMOOTH"));
+    assert_eq!(pipeline_intent(&cfg.document(), &cfg.overrides), stock_pipeline);
     Ok(())
 }
 

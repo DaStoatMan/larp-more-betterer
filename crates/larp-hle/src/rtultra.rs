@@ -32,6 +32,7 @@ const SR_UPSCALE: usize = 0x06B4_DF58;
 const PROBE_CLAMP: usize = 0x06B4_DC88;
 const STOCK_PROBE_CLAMP: i32 = 32;
 const HALF_RATE_ROWS: [usize; 3] = [Q2 - 0x200, Q2 - 0x100, Q2];
+const GI_ROWS: [usize; 4] = [HALF_RATE_ROWS[0], HALF_RATE_ROWS[1], HALF_RATE_ROWS[2], Q3];
 const OPAQUE_GRID_SHIFT: usize = 0x20;
 const PANE_GRID_SHIFTS: [usize; PANES] = [0x24, 0x28];
 const GRID_SHIFT_READS: [(usize, &[u8]); 5] = [
@@ -315,6 +316,7 @@ static WROTE: AtomicU32 = AtomicU32::new(0);
 static LIVE_FIXES: AtomicU32 = AtomicU32::new(0);
 static DOUBLE_FREES: AtomicU32 = AtomicU32::new(0);
 static FULL_RATE: AtomicBool = AtomicBool::new(false);
+static FULL_REFLECTIONS: AtomicBool = AtomicBool::new(false);
 
 fn full_rate_asked(raw: Option<&str>, rr_requested: bool) -> Option<bool> {
     match raw.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
@@ -376,7 +378,7 @@ fn pane_cut_enabled(pane: usize) -> bool {
 }
 
 fn pane_wants_full_rate(pane: usize) -> bool {
-    pane_cut_enabled(pane) && larp_gpu::dlss::rr_requested()
+    FULL_REFLECTIONS.load(Relaxed) || pane_cut_enabled(pane) && larp_gpu::dlss::rr_requested()
 }
 
 pub fn panes_full_rate() -> [bool; PANES] {
@@ -429,7 +431,7 @@ unsafe fn sync_pane_picks(base: usize) {
         return;
     }
     let tier = unsafe { read::<i32>(base, GI_TIER) }.clamp(0, 3) as usize;
-    let row = [HALF_RATE_ROWS[0], HALF_RATE_ROWS[1], HALF_RATE_ROWS[2], Q3][tier];
+    let row = GI_ROWS[tier];
     for (pane, shift) in PANE_GRID_SHIFTS.into_iter().enumerate() {
         let full = unsafe { read::<u8>(base, row + shift) } == 0;
         unsafe { write(picks, pane, u8::from(full)) };
@@ -437,24 +439,39 @@ unsafe fn sync_pane_picks(base: usize) {
 }
 
 unsafe fn pick_resolves_by_pane(base: usize) -> bool {
-    let Ok(picks) = larp_loader::near_data(base + ALPHA_RESOLVE_PICK, PANES) else { return false };
     let sites = [ALPHA_RESOLVE_PICK, WATER_RESOLVE_PICK];
     let by_grid = sites.map(|site| compare_global_byte(site, GI_TIER, FULL_GRID_TIER));
     if sites.iter().zip(&by_grid).any(|(&site, code)| unsafe { read::<[u8; 7]>(base, site) } != *code) {
         return false;
     }
+    let Ok(picks) = larp_loader::near_data(base + ALPHA_RESOLVE_PICK, PANES) else { return false };
+    let by_pane = std::array::from_fn::<_, PANES, _>(|pane| compare_global_byte(base + sites[pane], picks + pane, 1));
+    for (pane, site) in sites.into_iter().enumerate() {
+        if unsafe { larp_loader::callhook::patch_bytes(base + site, &by_grid[pane], &by_pane[pane]) }.is_err() {
+            for i in 0..pane {
+                if let Err(e) = unsafe { larp_loader::callhook::patch_bytes(base + sites[i], &by_pane[i], &by_grid[i]) } {
+                    tracing::error!(%e, "RT Ultra: could not restore pane resolve");
+                    // Keep any remaining redirected resolve in sync with the title's table.
+                    PANE_PICKS.store(picks, Release);
+                    unsafe { sync_pane_picks(base) };
+                }
+            }
+            return false;
+        }
+    }
     PANE_PICKS.store(picks, Release);
     unsafe { sync_pane_picks(base) };
-    sites.into_iter().zip(by_grid).enumerate().all(|(pane, (site, by_grid))| {
-        let by_pane = compare_global_byte(base + site, picks + pane, 1);
-        unsafe { larp_loader::callhook::patch_bytes(base + site, &by_grid, &by_pane) }.is_ok()
+    true
+}
+
+unsafe fn retail_grid_reads(base: usize) -> bool {
+    GRID_SHIFT_READS.iter().all(|&(at, code)| unsafe {
+        std::slice::from_raw_parts((base + at) as *const u8, code.len()) == code
     })
 }
 
 unsafe fn stock_panes(base: usize) -> Option<StockPanes> {
-    let code = GRID_SHIFT_READS
-        .iter()
-        .all(|&(at, code)| unsafe { std::slice::from_raw_parts((base + at) as *const u8, code.len()) } == code);
+    let code = unsafe { retail_grid_reads(base) };
     let rows = PANE_GRID_SHIFTS.iter().all(|shift| {
         HALF_RATE_ROWS.iter().all(|row| unsafe { read::<u32>(base, row + shift) } == 1)
             && unsafe { read::<u32>(base, Q3 + shift) } == 0
@@ -466,10 +483,14 @@ unsafe fn stock_panes(base: usize) -> Option<StockPanes> {
 }
 
 unsafe fn arm_pane_rates(base: usize, reset_hooked: bool, destroy_hooked: bool, resolves_by_grid: bool) {
+    unsafe { arm_pane_rates_with_picks(base, reset_hooked, destroy_hooked, resolves_by_grid, false) };
+}
+
+unsafe fn arm_pane_rates_with_picks(base: usize, reset_hooked: bool, destroy_hooked: bool, resolves_by_grid: bool, picks_ready: bool) {
     let observed = PANES_OBSERVED.load(Acquire);
     let stock = unsafe { stock_panes(base) };
     let safe = observed && reset_hooked && destroy_hooked && resolves_by_grid && stock.is_some();
-    if !safe || !unsafe { pick_resolves_by_pane(base) } {
+    if !safe || !(picks_ready || unsafe { pick_resolves_by_pane(base) }) {
         tracing::warn!(
             observed, reset_hooked, destroy_hooked, resolves_by_grid, stock = stock.is_some(),
             "RT Ultra: glass and water reflections keep the title's ray rate"
@@ -603,7 +624,7 @@ unsafe fn take_reflection_rate(base: usize, select: impl FnOnce(&StockRows) -> R
     let cull = |i: usize| if rate == ReflectionRate::Full { NEVER_CULL } else { stock.culls[i] };
     for (i, row) in HALF_RATE_ROWS.into_iter().enumerate() {
         unsafe {
-            write(base, row + OPAQUE_GRID_SHIFT, u32::from(rate == ReflectionRate::Half));
+            write(base, row + OPAQUE_GRID_SHIFT, u32::from(rate == ReflectionRate::Half && !FULL_REFLECTIONS.load(Relaxed)));
             write(base, row + OPAQUE_CULL_REMAP, cull(i));
         }
     }
@@ -720,9 +741,16 @@ unsafe fn sync_upscale(base: usize) {
     if UPSCALE_OK.load(Relaxed) {
         unsafe {
             let tier: i32 = read(base, GI_TIER);
-            let full_res = FULL_RATE.load(Relaxed) || tier == 3 && q3_ready();
-            write(base, SR_UPSCALE, u8::from(!full_res));
-            larp_gpu::rrhit::set_full_res_reflections(full_res);
+            let (full_grid, opaque_full) = if FULL_REFLECTIONS.load(Relaxed) {
+                let flags = GI_ROWS.get(tier as usize).map(|row| read::<[u32; 3]>(base, row + OPAQUE_GRID_SHIFT));
+                let safe = tier != 3 || q3_ready();
+                (safe && flags == Some([0; 3]), safe && flags.is_some_and(|flags| flags[0] == 0))
+            } else {
+                let full = FULL_RATE.load(Relaxed) || tier == 3 && q3_ready();
+                (full, full)
+            };
+            write(base, SR_UPSCALE, u8::from(!full_grid));
+            larp_gpu::rrhit::set_full_res_reflections(opaque_full);
         }
     }
 }
@@ -793,6 +821,9 @@ pub unsafe extern "C" fn on_sr_reset(_regs: *mut larp_loader::callhook::Regs) {
         let rr = larp_gpu::dlss::upscaler_mode() == larp_gpu::dlss::DLSS_RR;
         take_reflection_rate(base, |stock| stock.desired_rate(rr));
         take_pane_rates(base);
+        if FULL_REFLECTIONS.load(Relaxed) {
+            keep_full_detail_grids(base);
+        }
         sync_upscale(base);
     }
 }
@@ -824,7 +855,7 @@ pub unsafe fn install_baked_frame_update(base: usize) -> bool {
 
 /// Holds `SR_UPSCALE` at full resolution for this frame while full-rate reflections are armed.
 pub fn sync_armed_frame(base: usize) {
-    if FULL_RATE.load(Relaxed) {
+    if base != 0 && (FULL_RATE.load(Relaxed) || FULL_REFLECTIONS.load(Relaxed)) {
         unsafe { sync_upscale(base) };
     }
 }
@@ -855,8 +886,8 @@ unsafe fn release_shared_tile_lists(base: usize, before: &str) {
     }
 }
 
-/// Installs always-on Q3 guards, SR_RESET/SR_DESTROY hooks, and optional Experimental RT / live preset.
-pub fn install(base: usize) -> bool {
+/// Install on the verified Classic retail image before its render threads start.
+pub fn install(base: usize, full_reflections: bool) -> bool {
     let guarded = prepare_globals(base);
     let reset = unsafe { larp_loader::callhook::hook_entry(base + SR_RESET, &SR_RESET_ENTRY, on_sr_reset) };
     let destroy = unsafe { larp_loader::callhook::hook_entry(base + SR_DESTROY, &SR_DESTROY_ENTRY, on_sr_destroy) };
@@ -873,11 +904,45 @@ pub fn install(base: usize) -> bool {
     }
     unsafe {
         let by_grid = pick_resolves_by_grid(base);
+        // Validate the table before either independent rate control mutates it.
+        let full_detail = full_reflections && UPSCALE_OK.load(Relaxed) && reset.is_ok()
+            && destroy.is_ok() && frame_update.is_ok() && by_grid && stock_reflection_grids(base)
+            && pick_resolves_by_pane(base);
         arm_full_rate(base, boot_full_rate(), destroy.is_ok(), by_grid);
-        arm_pane_rates(base, reset.is_ok(), destroy.is_ok(), by_grid);
+        arm_pane_rates_with_picks(base, reset.is_ok(), destroy.is_ok(), by_grid, full_detail);
+        if full_detail {
+            enable_full_detail(base);
+        } else if full_reflections {
+            tracing::warn!("LARP_FULL_REFLECTIONS: retail grid, resolve or hook check failed; leaving the full-detail override off");
+        }
     }
     install_tuning(base, guarded, reset.is_ok() && destroy.is_ok());
     reset.is_ok()
+}
+
+// Full-detail reflections from Tequila, based on Beer's retail grid findings.
+unsafe fn stock_reflection_grids(base: usize) -> bool {
+    unsafe {
+        retail_grid_reads(base)
+            && HALF_RATE_ROWS.iter().all(|row| read::<[u32; 3]>(base, row + OPAQUE_GRID_SHIFT) == [1; 3])
+            && read::<[u32; 3]>(base, Q3 + OPAQUE_GRID_SHIFT) == [0; 3]
+    }
+}
+
+unsafe fn enable_full_detail(base: usize) {
+    FULL_REFLECTIONS.store(true, Relaxed);
+    unsafe { keep_full_detail_grids(base) };
+    for full in &PANES_FULL_RATE {
+        full.store(true, Release);
+    }
+    unsafe { sync_upscale(base) };
+    tracing::info!("LARP_FULL_REFLECTIONS: full grids enabled on Low, Medium and High");
+}
+
+unsafe fn keep_full_detail_grids(base: usize) {
+    for row in HALF_RATE_ROWS {
+        unsafe { write(base, row + OPAQUE_GRID_SHIFT, [0u32; 3]) };
+    }
 }
 
 fn verify_q3(base: usize, hooks_in: bool) {
@@ -1376,7 +1441,7 @@ mod tests {
         let mock = title_guard::Guarded::new(0x0880_0000);
         let page = SR_SPATIAL & !0xfff;
         mock.guard(page, page + 0x1000);
-        assert!(!install(mock.base));
+        assert!(!install(mock.base, false));
         frame();
         unsafe { on_sr_reset(std::ptr::null_mut()) };
         BASE.store(0, Relaxed);
@@ -1396,7 +1461,7 @@ mod tests {
             write(base, GI_TIER, 3i32);
             write(base, SR_SPATIAL, 4i32);
         }
-        assert!(!install(base));
+        assert!(!install(base, false));
         assert!(!q3_ready());
         unsafe { on_sr_reset(std::ptr::null_mut()) };
         assert_eq!(unsafe { read::<u8>(base, SR_UPSCALE) }, 1);
@@ -1661,6 +1726,52 @@ mod tests {
                 [HALF_GRID, HALF_GRID, HALF_GRID, FULL_GRID],
                 "opaque upscale {upscale}"
             );
+        }
+    }
+
+    #[test]
+    fn full_detail_requires_stock_grids_and_survives_reflection_resets() {
+        let title = testing::ReflectionTitle::booted(Some(true));
+        let base = BASE.load(Relaxed);
+        unsafe {
+            assert!(!stock_reflection_grids(base), "an already modified opaque grid fails validation");
+            write(base, HALF_RATE_ROWS[0] + OPAQUE_GRID_SHIFT, [1u32, 0, 1]);
+            assert!(!stock_reflection_grids(base), "a modified pane grid fails validation");
+            for row in HALF_RATE_ROWS {
+                write(base, row + OPAQUE_GRID_SHIFT, [1u32; 3]);
+            }
+            assert!(stock_reflection_grids(base));
+            enable_full_detail(base);
+        }
+        let picks = PANE_PICKS.load(Acquire);
+        assert_ne!(picks, 0);
+        // Classic doesn't use the recreation observer from the PC renderer.
+        PANES_ARMED.store(false, Release);
+        *STOCK_PANES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        for rate in [ReflectionRate::Grid, ReflectionRate::Half, ReflectionRate::Full] {
+            ask_reflection_rate(Some(rate)).unwrap();
+            unsafe { write(base, HALF_RATE_ROWS[1] + OPAQUE_GRID_SHIFT, [1u32; 3]) };
+            title.recreates();
+            let cull = if rate == ReflectionRate::Full { NEVER_CULL } else { testing::STOCK_CULL };
+            assert_eq!(title.rows(), ([[0; 3]; 3], [cull; 4], 0));
+            assert_eq!(unsafe { read::<[u8; PANES]>(picks, 0) }, [1; PANES]);
+        }
+        title.enable_q3();
+        unsafe {
+            write(base, GI_TIER, 3i32);
+            write(base, Q3_ROUGH[0], [1.0f32; 4]);
+        }
+        title.frame_reset();
+        assert_eq!(unsafe { read::<[f32; 4]>(base, Q3_ROUGH[0]) }, SAFE_ROUGH);
+        assert_eq!(title.rows(), ([[0; 3]; 3], [NEVER_CULL; 4], 0));
+        unsafe {
+            // Upscaling depends on the active row, including both pane flags.
+            write(base, GI_TIER, 1i32);
+            write(base, GI_ROWS[1] + PANE_GRID_SHIFTS[1], 1u32);
+            sync_upscale(base);
+            assert_eq!(read::<u8>(base, SR_UPSCALE), 1);
+            assert!(larp_gpu::rrhit::full_res_reflections());
+            assert_eq!(read::<[u8; PANES]>(picks, 0), [1, 0]);
         }
     }
 
@@ -2150,6 +2261,9 @@ pub(crate) mod testing {
             ASKED_RATE.store(0, Release);
             RUNNING_RATE.store(0, Release);
             FULL_RATE.store(false, Relaxed);
+            FULL_REFLECTIONS.store(false, Relaxed);
+            Q3_VERIFIED.store(false, Release);
+            Q3_READY.store(false, Release);
             UPSCALE_OK.store(false, Relaxed);
             BASE.store(0, Relaxed);
             larp_gpu::rrhit::set_full_res_reflections(false);

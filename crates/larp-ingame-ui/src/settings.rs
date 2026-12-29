@@ -290,9 +290,10 @@ pub enum SettingId {
     HdrGradeHueCorrection,
     HdrRenodxUpgrade,
     MotionBlurScale,
+    FullReflections,
 }
 
-pub const SETTING_COUNT: usize = 207;
+pub const SETTING_COUNT: usize = 208;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
@@ -503,6 +504,7 @@ impl SettingId {
         SettingId::HdrGradeHueCorrection,
         SettingId::HdrRenodxUpgrade,
         SettingId::MotionBlurScale,
+        SettingId::FullReflections,
     ];
 
     pub const fn index(self) -> usize {
@@ -3064,6 +3066,20 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         blurb: [
             "Scales motion blur shutter length when Motion Blur is on.",
             "Changes apply straight away.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::FullReflections,
+        label: "Full-detail reflections",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Start,
+        control: Control::Toggle,
+        options: OFF_ON,
+        default: 0,
+        blurb: [
+            "Classic only: sharper reflections on solid surfaces, glass and water.",
+            "Increases GPU work. Takes effect on the next launch.",
         ],
     },
 ];

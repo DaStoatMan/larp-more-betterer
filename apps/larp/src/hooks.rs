@@ -4506,7 +4506,10 @@ pub fn rt_ultra(blake3_hex: &str, base: usize) -> anyhow::Result<()> {
         tracing::warn!("RT Ultra: skipped (not the retail build)");
         return Ok(());
     }
-    larp_hle::rtultra::install(base);
+    let full_reflections = std::env::var("LARP_FULL_REFLECTIONS").ok()
+        .and_then(|value| larp_hle::settings::lmb_config::parse_tolerant_bool(&value))
+        .unwrap_or(false);
+    larp_hle::rtultra::install(base, full_reflections);
     if larp_hle::settings::live() {
         return Ok(());
     }

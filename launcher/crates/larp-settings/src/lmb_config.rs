@@ -2810,6 +2810,22 @@ my_list = [\"a\", \"b\"]\n";
     }
 
     #[test]
+    fn full_reflections_round_trips_and_resets_with_the_quality_preset() {
+        use larp_settings_core::toml::{LmbDoc, LmbValue};
+        let mut cfg = LmbConfig::default();
+        cfg.apply_profile("series-x").unwrap();
+        let get = |cfg: &LmbConfig| {
+            cfg.document().get("graphics", "full_reflections").and_then(LmbValue::as_bool)
+        };
+        assert!(!get(&cfg).unwrap_or_default());
+        cfg.edit_document(|doc| doc.set("graphics", "full_reflections", LmbValue::Bool(true)));
+        let mut reloaded = LmbConfig::from_document(LmbDoc::parse(&cfg.document().to_toml()));
+        assert_eq!(get(&reloaded), Some(true));
+        reloaded.apply_profile("series-s").unwrap();
+        assert!(!get(&reloaded).unwrap_or_default());
+    }
+
+    #[test]
     fn switching_presets_leaves_nothing_behind_from_the_previous_preset() {
         for from in PRESET_NAMES {
             for to in PRESET_NAMES {

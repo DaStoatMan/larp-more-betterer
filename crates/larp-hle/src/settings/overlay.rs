@@ -186,6 +186,7 @@ fn link(id: SettingId) -> Link {
         },
         SettingId::Achievements => Link::Achievements,
         SettingId::AimVignette => Link::Kept { key: "aim_vignette", var: Some("LARP_AIM_VIGNETTE"), values: &["0", "1"], takes: Takes::Start },
+        SettingId::FullReflections => Link::Kept { key: "full_reflections", var: Some("LARP_FULL_REFLECTIONS"), values: &["0", "1"], takes: Takes::Start },
         SettingId::PerfOverlayStyle => Link::Kept {
             key: "perf_overlay_style", var: Some("LARP_PERF_OVERLAY_STYLE"), values: &["modern", "classic"], takes: Takes::Now,
         },
@@ -1524,7 +1525,7 @@ fn env_alias<'a>(key: &str, kept: &'a str) -> &'a str {
         RT_ULTRA if kept.eq_ignore_ascii_case("off") => "",
         "ds_triggers" | "ds_haptics" if kept.eq_ignore_ascii_case("auto") => "1",
         "ds_ps5_feel" => crate::modules::gameinput::ps5_feel_choice(kept),
-        "vsync" | "rt_gi_ultra" | "vignette" | "aim_vignette" | "heatwave" | "weather_fix" | "rain_fix" | "ds_touchpad_map" | "ds_triggers" | "ds_haptics" | "shader_toast" => {
+        "vsync" | "rt_gi_ultra" | "full_reflections" | "vignette" | "aim_vignette" | "heatwave" | "weather_fix" | "rain_fix" | "ds_touchpad_map" | "ds_triggers" | "ds_haptics" | "shader_toast" => {
             match super::lmb_config::parse_tolerant_bool(kept) {
                 Some(true) => "1",
                 Some(false) => "0",

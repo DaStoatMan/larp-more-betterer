@@ -146,6 +146,11 @@ pub fn settings_fingerprint(doc: &LmbDoc) -> String {
         .filter(|def| {
             def.id != SettingId::GraphicsPreset && def.preset_scope == PresetScope::Quality
         })
+        // Preserve saved preset stamps when the new option is at its default.
+        .filter(|def| {
+            def.id != SettingId::FullReflections
+                || doc.get(def.section, def.key).and_then(LmbValue::as_bool) == Some(true)
+        })
         .map(|def| (def.section, def.key, canonical_default(def)));
     fingerprint(
         doc,
@@ -153,6 +158,26 @@ pub fn settings_fingerprint(doc: &LmbDoc) -> String {
         settings,
         RAW_BLOCK_REGISTRY.iter().map(|def| def.key),
     )
+}
+
+#[test]
+fn full_reflections_preserves_existing_preset_stamps_when_off() {
+    let mut doc = LmbDoc::parse("[meta]\nconsole = 'series-x'\n");
+    let previous = fingerprint(
+        &doc,
+        Some("series-x".into()),
+        REGISTRY.iter()
+            .filter(|def| def.preset_scope == PresetScope::Quality
+                && !matches!(def.id, SettingId::GraphicsPreset | SettingId::FullReflections))
+            .map(|def| (def.section, def.key, canonical_default(def))),
+        RAW_BLOCK_REGISTRY.iter().map(|def| def.key),
+    );
+    doc.set("meta", "launcher_preset_settings", previous.as_str());
+    assert_eq!(preset_stamp(&doc), PresetStamp::Current);
+    doc.set("graphics", "full_reflections", LmbValue::Bool(true));
+    assert_eq!(preset_stamp(&doc), PresetStamp::Modified);
+    doc.set("graphics", "full_reflections", LmbValue::Bool(false));
+    assert_eq!(preset_stamp(&doc), PresetStamp::Current);
 }
 
 pub fn legacy_v081_settings_fingerprint(doc: &LmbDoc) -> String {

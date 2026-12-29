@@ -92,7 +92,7 @@ fn saved_switch(value: &str) -> Option<&'static str> {
     match value { "0" => Some("0"), "1" => Some("1"), _ => None }
 }
 
-const SHEET_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 10] = [
+const SHEET_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 11] = [
     ("fg_camera", "LARP_FG_CAMERA", |v| match v {
         "projection" => Some("projection"),
         "real" | "synced" | "gpu" | "auto" | "default" => Some("real"),
@@ -102,6 +102,7 @@ const SHEET_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 10] = [
     ("vignette", "LARP_VIGNETTE", saved_switch),
     ("ds_haptics", "LARP_DS_HAPTICS", saved_switch),
     ("rt_gi_ultra", "LARP_RT_GI_ULTRA", saved_switch),
+    ("full_reflections", "LARP_FULL_REFLECTIONS", saved_switch),
     ("hdr", "LARP_HDR", |v| (v == "1").then_some("1")),
     ("rt_ultra", "LARP_RT_ULTRA", |v| match v {
         "crisp" => Some("crisp"),
