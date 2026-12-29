@@ -1,0 +1,140 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "xingchi": {
+      "npm": "@ai-sdk/openai",
+      "name": "XingChiAPI",
+      "options": {
+        "baseURL": "https://api.xingchiapi.com/v1"
+      },
+      "models": {
+        "gpt-6.3-astra": {
+          "name": "GPT 6.3 Astra"
+        },
+        "gpt-6.3-sol": {
+          "name": "GPT 6.3 Sol"
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT 6.2 Astra"
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT 6.2 Sol"
+        },
+        "gpt-6.1-astra": {
+          "name": "GPT 6.1 Astra"
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT 6.1 Sol"
+        }
+      }
+    },
+    "keyruo": {
+      "npm": "@ai-sdk/openai",
+      "name": "KeyRuoAPI",
+      "options": {
+        "baseURL": "https://api.keyruo.com/v1"
+      },
+      "models": {
+        "gpt-6.3-astra": {
+          "name": "GPT 6.3 Astra"
+        },
+        "gpt-6.3-sol": {
+          "name": "GPT 6.3 Sol"
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT 6.2 Astra"
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT 6.2 Sol"
+        },
+        "gpt-6.1-astra": {
+          "name": "GPT 6.1 Astra"
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT 6.1 Sol"
+        }
+      }
+    },
+    "chatflows": {
+      "npm": "@ai-sdk/openai",
+      "name": "ChatFlowsAPI",
+      "options": {
+        "baseURL": "https://ai.chatflowsai.com/v1"
+      },
+      "models": {
+        "gpt-6.3-astra": {
+          "name": "GPT 6.3 Astra"
+        },
+        "gpt-6.3-sol": {
+          "name": "GPT 6.3 Sol"
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT 6.2 Astra"
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT 6.2 Sol"
+        },
+        "gpt-6.1-astra": {
+          "name": "GPT 6.1 Astra"
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT 6.1 Sol"
+        }
+      }
+    },
+    "openminds": {
+      "npm": "@ai-sdk/openai",
+      "name": "OpenMindsAPI",
+      "options": {
+        "baseURL": "https://openminds.one/v1"
+      },
+      "models": {
+        "gpt-6.3-astra": {
+          "name": "GPT 6.3 Astra"
+        },
+        "gpt-6.3-sol": {
+          "name": "GPT 6.3 Sol"
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT 6.2 Astra"
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT 6.2 Sol"
+        },
+        "gpt-6.1-astra": {
+          "name": "GPT 6.1 Astra"
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT 6.1 Sol"
+        }
+      }
+    },
+    "duduplus": {
+      "npm": "@ai-sdk/openai",
+      "name": "DuDuPlusAPI",
+      "options": {
+        "baseURL": "https://api.duduplus.cv/v1"
+      },
+      "models": {
+        "gpt-6.3-astra": {
+          "name": "GPT 6.3 Astra"
+        },
+        "gpt-6.3-sol": {
+          "name": "GPT 6.3 Sol"
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT 6.2 Astra"
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT 6.2 Sol"
+        },
+        "gpt-6.1-astra": {
+          "name": "GPT 6.1 Astra"
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT 6.1 Sol"
+        }
+      }
+    }
+  }
+}
