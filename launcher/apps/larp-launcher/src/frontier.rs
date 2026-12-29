@@ -4328,7 +4328,7 @@ fn v07_env_exports_only_paths_shader_controls_guards_and_overrides() -> Result<(
 }
 
 #[test]
-fn v07_passes_classic_weather_and_reflection_overrides() -> Result<()> {
+fn v07_passes_runtime_weather_and_reflection_overrides() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut cfg = LmbConfig::default();
     let stock_pipeline = pipeline_intent(&cfg.document(), &cfg.overrides);

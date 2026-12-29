@@ -19,15 +19,15 @@
 
 The bundled launchers clear unknown inherited `LARP_*` variables and keep allowlisted shell overrides. Values in `env.ini` in the install folder take precedence. When invoking `larp.exe run` directly, shell variables are inherited.
 
-### Classic Weather
+### Weather
 | Variable | Values | Default | Description |
 |---|---|---|---|
-| `LARP_WEATHER_SMOOTH` | `0`, `1` | `1` | Smooths the weather fix’s handoffs back to scheduled weather. Set `0` to use the original handoffs. `LARP_WEATHER=varied` still selects varied weather ahead of `LARP_WEATHER_FIX`. |
+| `LARP_WEATHER_SMOOTH` | `0`, `1` | `1` | When the weather fix is active, fade back to scheduled weather over about two minutes. Set `0` to restore the original handoffs. |
 
-### Classic Reflections
+### Reflections
 | Variable | Values | Default | Description |
 |---|---|---|---|
-| `LARP_FULL_REFLECTIONS` | `0`, `1` | `0` | Classic only, on the supported retail build. Traces reflections on solid surfaces, glass and water at full grid resolution on Low, Medium and High. Set `[graphics] full_reflections = true` in `lmb.toml` or enable **Full-detail reflections** in the launcher, then restart. Increases GPU work. The opaque rate control still controls grazing-angle culling; the full grid stays enabled for the session. |
+| `LARP_FULL_REFLECTIONS` | `0`, `1` | `0` | Traces reflections on solid surfaces, glass and water at full grid resolution on Low, Medium and High. Requires the supported retail build and active reflection hooks. Set `full_reflections = true` under `[graphics]` in `lmb.toml` or enable **Full-detail reflections** in the launcher, then restart. Increases GPU work. The opaque rate control still controls grazing-angle culling; the full grid stays enabled for the session. |
 
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |

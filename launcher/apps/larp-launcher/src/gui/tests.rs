@@ -2863,8 +2863,8 @@ fn shipped_preset_stamps_survive_upgrade_and_personal_edits() -> Result<()> {
             ("low_spec_8gb", "Low-Spec 8GB"),
             ("high_end_pc", "High-End PC"),
         ] {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures")
+            // Cargo runs tests in the package directory, even when cross-compiled.
+            let path = Path::new("tests/fixtures")
                 .join(version)
                 .join(format!("{name}.toml"));
             let text = fs::read_to_string(path)?;

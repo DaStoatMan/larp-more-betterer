@@ -1755,7 +1755,7 @@ use heap::view_guard as view;
 use larp_hle::modules::gameinput::{haptics as pad, mouse as input};
 use larp_hle::{joinwake as jw, mapmouse as map, mousehook as mouse, recguard as rec, rtultra as rt, vehicle as veh};
 
-fn observers(t: &mut Targets, o: &Originals, base: usize, size: usize, trace: bool) -> Result<()> {
+fn observers(t: &mut Targets, o: &Originals, base: usize, size: usize, trace: bool, hash: &str) -> Result<()> {
     let env = |key| std::env::var(key).ok();
     // The before adapter, including the camera selector, preserves volatile
     // vectors as well as flags. Never install a Regs callback as an entry.
@@ -1764,7 +1764,7 @@ fn observers(t: &mut Targets, o: &Originals, base: usize, size: usize, trace: bo
     }
     t.before(0x8317a0, camera);
     t.before(0x5a65430, h::audio_output_mode);
-    rt::prepare_baked(base);
+    rt::prepare_baked(base, hash, env("LARP_FULL_REFLECTIONS").as_deref());
     t.before(0x1eea9e0, rt::on_sr_reset);
     t.before(0x358d170, rt::on_sr_destroy);
     if *map::ON {
@@ -2144,7 +2144,7 @@ impl Boot {
         engine(&mut t, &o, base, size, hash, budget, expanded, upscale, phase_timing)?;
         scheduler(&mut t, &o, base, tls, threads);
         let trace = tracing_hooks(&mut t, base, info.size_of_image as usize, trace_path)?;
-        observers(&mut t, &o, base, info.size_of_image as usize, trace)?;
+        observers(&mut t, &o, base, info.size_of_image as usize, trace, hash)?;
         ui_callbacks(image, &mut t, &o, capture_ped, hash)?;
         let mixer = controller(image, &mut t, &o, &mut v)?;
         let slots = assemble(base, self.m6, bridge, &o, t, table.replay, expanded)?;

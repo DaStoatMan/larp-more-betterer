@@ -3078,7 +3078,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: OFF_ON,
         default: 0,
         blurb: [
-            "Classic only: sharper reflections on solid surfaces, glass and water.",
+            "Sharper reflections on solid surfaces, glass and water.",
             "Increases GPU work. Takes effect on the next launch.",
         ],
     },

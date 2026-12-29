@@ -116,7 +116,7 @@ fn common_help(source: SearchHit) -> Option<&'static str> {
             "Use DLSS on an RTX card to reduce grain in ray-traced lighting and reflections."
         }
         RtUltra => "Increase the quality of ray-traced effects at the cost of extra graphics work.",
-        FullReflections => "Classic only. Trace sharper reflections on solid surfaces, glass and water. Costs GPU time and takes effect on the next launch.",
+        FullReflections => "Trace sharper reflections on solid surfaces, glass and water. Costs GPU time and takes effect on the next launch.",
         TextureDetail => {
             "Lower texture detail if higher resolution surfaces use too much video memory."
         }
