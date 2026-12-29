@@ -72,7 +72,7 @@ pub fn is_retired_ownership_override(key: &str) -> bool {
 }
 
 pub fn is_retired_ownership_setting(section: &str, key: &str) -> bool {
-    if section.eq_ignore_ascii_case("addons") || is_retired_ownership_override(key) {
+    if is_retired_ownership_override(key) {
         return true;
     }
     let key = key.to_ascii_lowercase();
@@ -92,9 +92,7 @@ fn is_former_content_pack_key(key: &str) -> bool {
 }
 
 fn discard_retired_ownership(doc: &mut LmbDoc) {
-    doc.root.retain(|key, _| {
-        !key.eq_ignore_ascii_case("addons") && !is_retired_ownership_setting("", key)
-    });
+    doc.root.retain(|key, _| !is_retired_ownership_setting("", key));
     for (name, entry) in &mut doc.root {
         if let Entry::Table(table) = entry {
             table.retain(|key, _| !is_retired_ownership_setting(name, key));

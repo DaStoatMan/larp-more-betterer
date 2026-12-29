@@ -618,6 +618,26 @@ fn commit_with_summary(
 mod tests {
     use super::*;
     #[test]
+    fn legacy_addons_survive_settings_edits_without_triggering_migration() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let path = root.join("lmb.toml");
+        let pack = ["vice", "city", "pack"].join("_");
+        let text = format!("[addons]\nultimate_edition = true\n{pack} = true \n");
+        fs::write(&path, &text)?;
+        let mut cfg = migrate_lmb_locked(root)?;
+        assert_eq!(fs::read_to_string(&path)?, text);
+        assert!(!root.join("lmb.toml.bak").exists());
+
+        cfg.display.frame_rate = 75;
+        save_lmb(root, &cfg, "Change frame rate")?;
+        let saved = load_lmb(root)?;
+        assert_eq!(saved.display.frame_rate, 75);
+        assert!(saved.document().section("addons").eq(parse_lmb(&text)?.section("addons")));
+        Ok(())
+    }
+
+    #[test]
     fn crash_recover_and_retry() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();

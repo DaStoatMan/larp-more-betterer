@@ -190,6 +190,12 @@ const PRESET_IMPORT: u32 = 2046;
 const PRESET_EXPORT: u32 = 2047;
 const ALLOW_CUSTOM_EXE: u32 = 2048;
 const CACHE_PORTABLE: u32 = 2049;
+const HOME_ADDON_FIRST: u32 = 2050;
+const HOME_ADDON_LAST: u32 = 2051;
+const HOME_ADDONS: [(&str, &str); 2] = [
+    ("ultimate_edition", "Ultimate Edition"),
+    ("vice_city_pack", "Vice City Pack"),
+];
 const LARGE_PAGES: u32 = 2052;
 const POWER_SETTINGS: u32 = 2054;
 const PAGEFILE: u32 = 2056;
@@ -1950,6 +1956,7 @@ impl AppState {
             UPDATE_CHECK => self.update_job.is_none(),
             STEAM if self.page == Page::Setup(3) => true,
             STEAM => self.writable() && idle && !self.steam.is_empty(),
+            HOME_ADDON_FIRST..=HOME_ADDON_LAST => self.writable() && idle,
             HOME_MODS_PILL => {
                 self.writable()
                     || !(self.cfg.mods.clean_launch || self.mod_inv.mods_active(false))
@@ -3529,6 +3536,14 @@ impl AppState {
                 if idx < self.achievements.items.len() {
                     self.ach_selected = idx;
                 }
+            }
+            HOME_ADDON_FIRST..=HOME_ADDON_LAST => {
+                let (key, name) = HOME_ADDONS[(id - HOME_ADDON_FIRST) as usize];
+                self.save_now(&format!("{name} preference saved to lmb.toml"), |cfg| {
+                    let next = !cfg.addon_preference(key);
+                    cfg.edit_document(|doc| doc.set("addons", key, LmbValue::Bool(next)));
+                    Ok(())
+                })?;
             }
             HOME_MODS_PILL => {
                 if self.cfg.mods.clean_launch || self.mod_inv.mods_active(false) {

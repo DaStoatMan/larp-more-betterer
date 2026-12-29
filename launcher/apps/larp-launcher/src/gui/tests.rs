@@ -1918,6 +1918,22 @@ fn achievements_page_navigation_settings_import_reset_and_gamepad_parity() -> Re
 }
 
 #[test]
+fn home_addon_buttons_save_independently() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = app(dir.path())?;
+    let [first, second] = HOME_ADDONS.map(|(key, _)| key);
+    click(&mut a, HOME_ADDON_FIRST)?;
+    assert!(saved(&a)?.addon_preference(first));
+    assert!(!saved(&a)?.addon_preference(second));
+    click(&mut a, HOME_ADDON_LAST)?;
+    click(&mut a, HOME_ADDON_FIRST)?;
+    let disk = saved(&a)?;
+    assert!(!disk.addon_preference(first));
+    assert!(disk.addon_preference(second));
+    Ok(())
+}
+
+#[test]
 fn settings_interface_achievements_toggle_persists_and_hides_home_trophy_badge() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = app(d.path())?;

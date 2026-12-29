@@ -1242,11 +1242,14 @@ fn retired_ownership_keys_are_dropped_and_neighbours_survive() {
     );
     let mut doc = LmbDoc::parse(&text);
     let before = format!("{doc:?}").to_ascii_lowercase();
-    let retired = ["addons", "dlc_", "ultimate_edition", "extra_ids", former_pack.as_str(), "larp_owned", "legacyid", "oldid"];
+    let retired = ["dlc_", former_pack.as_str(), "larp_owned", "oldid"];
     for key in retired {
         assert!(before.contains(key), "{key} must start in the file");
     }
     migrate_in_place(&mut doc);
+    let original = LmbDoc::parse(&text);
+    assert!(doc.section("Addons").eq(original.section("Addons")));
+    assert!(doc.get("graphics.game", "extra_ids").is_none());
     let after = format!("{doc:?}").to_ascii_lowercase();
     for key in retired {
         assert!(!after.contains(key), "{key} survived: {after}");
@@ -1284,8 +1287,8 @@ LARP_UPSCALER = "off"
 LARP_RR_MODE = "off"
 "#;
     let imported = import_preset(input).unwrap();
-    assert!(!imported.stripped_keys.iter().any(|key| key.starts_with("addons.")));
     for stripped in [
+        "addons.ultimate_edition",
         "meta.cache_dir",
         "graphics.sharpen_mode",
         "graphics.loader_path",

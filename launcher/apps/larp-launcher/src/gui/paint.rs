@@ -799,10 +799,22 @@ impl AppState {
         self.button(
             p,
             HOME_MODS_PILL,
-            Rect::new(x + 48., y + 442., mods_pw, BTN_MD),
+            Rect::new(x + 48., y + 440., mods_pw, 34.),
             &mods_pill_text,
             self.cfg.mods.clean_launch,
         );
+        label(p, "DLC · Config only", x + 48., y + 501., font::CAPTION, SUB);
+        for (i, (key, name)) in HOME_ADDONS.iter().enumerate() {
+            let active = self.cfg.addon_preference(key);
+            let state = if active { "ON" } else { "OFF" };
+            self.button(
+                p,
+                HOME_ADDON_FIRST + i as u32,
+                Rect::new(x + 190. + i as f32 * 222., y + 480., 212., BTN_SM),
+                &format!("{name} · {state}"),
+                active,
+            );
+        }
         self.paint_home_banners(p, x, y);
         let health = Rect::new(x + 640., y + 238., 592., 272.);
         let health_hover = self.health_panel(p, health);
@@ -812,7 +824,7 @@ impl AppState {
             560.,
             font::HEADING,
         );
-        label(p, &heading, x + 48., y + 531., font::HEADING, WHITE);
+        label(p, &heading, x + 48., y + 537., font::HEADING, WHITE);
         let enabled = self.writable();
         self.cards(p, x + 48., y + 551., 1184., enabled);
         let mut left = x + 48.;

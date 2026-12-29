@@ -18,6 +18,7 @@ const SECTIONS: &[&str] = &[
     "launcher",
     "updates",
     "mods",
+    "addons",
     "achievements",
     "overrides",
     "raw_block",

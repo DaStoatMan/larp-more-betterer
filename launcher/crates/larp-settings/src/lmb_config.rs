@@ -620,6 +620,14 @@ pub struct LmbConfig {
 }
 
 impl LmbConfig {
+    pub fn addon_preference(&self, key: &str) -> bool {
+        self.extra_sections
+            .get("addons")
+            .and_then(|values| values.get(key))
+            .and_then(as_bool)
+            .unwrap_or(false)
+    }
+
     pub fn parse(input: &str) -> Result<Self> {
         let mut cfg = Self::default();
         // Start at 0 so pre-v0.7.1 files without `[controls] bindings_rev` are detected and
@@ -2006,7 +2014,7 @@ pub fn is_retired_ownership_override(key: &str) -> bool {
 }
 
 fn is_retired_ownership_setting(section: &str, key: &str) -> bool {
-    if section.eq_ignore_ascii_case("addons") || is_retired_ownership_override(key) {
+    if is_retired_ownership_override(key) {
         return true;
     }
     let key = key.to_ascii_lowercase();

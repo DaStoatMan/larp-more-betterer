@@ -761,14 +761,10 @@ LARP_CUSTOM_FLAG = "keep"
 
     store::save_lmb(root, &cfg, "Save settings")?;
     let saved = fs::read_to_string(&path)?.to_ascii_lowercase();
-    for key in [
-        "[addons]",
-        "dlc_",
-        "extra_ids",
-        "ultimate_edition",
-        "addon_content_pack",
-        "larp_owned",
-    ] {
+    let saved_doc = larp_settings_core::toml::LmbDoc::parse(&saved);
+    let source = larp_settings_core::toml::LmbDoc::parse(&legacy.to_ascii_lowercase());
+    assert!(saved_doc.section("addons").eq(source.section("addons")));
+    for key in ["dlc_", "oldid", "larp_owned"] {
         assert!(!saved.contains(key), "{key} persisted in lmb.toml");
     }
 
