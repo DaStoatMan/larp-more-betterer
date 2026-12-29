@@ -21,12 +21,12 @@ mod winhttp;
 
 /// Primary GitHub Releases API endpoint (all releases; drafts ignored).
 pub const DEFAULT_RELEASE_API: &str =
-    "https://api.github.com/repos/larp-more-better/larp-more-better/releases";
+    "https://api.github.com/repos/DaStoatMan/larp-more-betterer/releases";
 /// Optional release mirror for distributor builds.
 pub const DEFAULT_FALLBACK_RELEASE_API: Option<&str> = option_env!("LARP_FALLBACK_RELEASE_API");
 /// Default web releases page used for Release Notes fallback.
 pub const DEFAULT_RELEASES_PAGE: &str =
-    "https://github.com/larp-more-better/larp-more-better/releases";
+    "https://github.com/DaStoatMan/larp-more-betterer/releases";
 
 pub const EXTERNAL_UPDATER_VAR: &str = "RECOMPLAUNCHER";
 const MAX_API_BYTES: usize = 4 << 20;
@@ -3311,7 +3311,11 @@ mod tests {
     fn default_endpoint_targets_github() {
         assert_eq!(
             DEFAULT_RELEASE_API,
-            "https://api.github.com/repos/larp-more-better/larp-more-better/releases"
+            "https://api.github.com/repos/DaStoatMan/larp-more-betterer/releases"
+        );
+        assert_eq!(
+            DEFAULT_RELEASES_PAGE,
+            "https://github.com/DaStoatMan/larp-more-betterer/releases"
         );
     }
 
@@ -3361,7 +3365,7 @@ mod tests {
                 "tag_name": "v0.7.0-experimental.2",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/larp-more-better/larp-more-better/releases/tag/v0.7.0-experimental.2",
+                "html_url": "https://github.com/DaStoatMan/larp-more-betterer/releases/tag/v0.7.0-experimental.2",
                 "body": "Experimental fixes",
                 "assets": [
                     {"name": "LarpMoreBetter-v0.7.0-experimental.2.zip", "browser_download_url": "https://example.test/exp2.zip"},
@@ -4095,7 +4099,7 @@ mod tests {
             "tag_name": "v0.7.0-experimental.2",
             "draft": false,
             "prerelease": true,
-            "html_url": "https://github.com/larp-more-better/larp-more-better/releases/tag/v0.7.0-experimental.2",
+            "html_url": "https://github.com/DaStoatMan/larp-more-betterer/releases/tag/v0.7.0-experimental.2",
             "body": "- Smoother frame pacing",
             "assets": [
                 {"name": "LarpMoreBetter-v0.7.0-experimental.2.zip", "browser_download_url": "https://example.test/exp2.zip"},
