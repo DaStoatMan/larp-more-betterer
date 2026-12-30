@@ -9300,20 +9300,19 @@ fn decide_graphics_send(
     narrow: bool,
     touches: impl Fn(&Touch) -> bool,
 ) -> Option<(u64, bool, Option<crate::queues::OpenTexture>)> {
-    let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
-    if live.is_empty() {
-        return None;
-    }
+    // Borrow the snapshot under the line lock. Keep the newest live flight
+    // in both searches, even when it is the only outstanding dependency.
+    let mut live = flights.iter().filter(|f| f.0 > waited);
+    let latest = live.clone().next_back()?.0;
     if !narrow || !send_can_narrow(kind) {
-        let latest = live.last()?.0;
-        let named = live.iter().any(|(_, t)| t.is_none_or(&touches));
+        let named = live.any(|(_, t)| t.is_none_or(&touches));
         if narrow && !named {
             crate::queues::narrow_kept(crate::queues::NARROW_KEPT_UNKEYED_SEND);
         }
         return Some((latest, named, None));
     }
     let is_buf = send_is_buffer(kind);
-    let found = live.iter().rev().find_map(|&&(fence, t)| match t {
+    let found = live.rev().find_map(|&(fence, t)| match t {
         None => {
             crate::queues::narrow_kept(crate::queues::NARROW_KEPT_NO_TOUCH);
             Some((fence, true, None))
@@ -15838,14 +15837,8 @@ impl Host {
     /// with the value of `of`'s fence the other queue was told to wait for
     /// so far ([`Host::order`]). `None` if there are none.
     fn flights<R>(&self, of: usize, floor: u64, f: impl FnOnce(&[(u64, Option<&Touch>)], u64) -> R) -> Option<R> {
-        let latest = self.signalled[of].load(Ordering::Acquire);
+        let floor = self.live_flight_floor(of, floor)?;
         let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[crate::queues::other(of)];
-        // SAFETY: a plain query.
-        let done = unsafe { self.fences[of].GetCompletedValue() };
-        let floor = floor.max(done);
-        if latest <= floor {
-            return None;
-        }
         let line = line();
         let flights: Vec<(u64, Option<&Touch>)> = line
             .line
@@ -33046,6 +33039,21 @@ mod logical_list_tests {
             t.textures.insert(key, TexUse { write, bracket });
         }
         t
+    }
+
+    #[test]
+    fn graphics_send_scans_live_dependencies_without_allocating() {
+        let kind = crate::queues::SEND_OBJECT_TEXTURES;
+        let closed = touch_with_tex(200, false, false, false, false);
+        let flights = [(9, None), (10, Some(&closed)), (11, None), (12, Some(&closed))];
+        for narrow in [false, true] {
+            let decide = |waited| decide_graphics_send(&flights, waited, kind, narrow, |_| false);
+            assert_eq!(decide(12), None);
+            assert_eq!(decide(11), (!narrow).then_some((12, false, None)));
+            let (result, allocations) = crate::pacing::counting::allocations(|| decide(9));
+            assert_eq!(result, Some((if narrow { 11 } else { 12 }, true, None)));
+            assert_eq!(allocations, 0);
+        }
     }
 
     #[test]

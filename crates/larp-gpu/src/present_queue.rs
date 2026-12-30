@@ -149,6 +149,11 @@ struct Plain {
     quarantined_staging: Vec<ID3D12Resource>,
 }
 
+// A completed staging read needs no GPU wait. Device loss must still block reuse.
+fn staging_ready(completed: u64, sent: u64, wait: impl FnOnce(u64) -> bool) -> bool {
+    completed != u64::MAX && (completed >= sent || wait(sent))
+}
+
 /// Values of a fence signalled on one queue and waited for on the other.
 /// A value counts only once its signal was actually sent.
 #[derive(Default)]
@@ -403,18 +408,15 @@ impl PresentQueue {
             return false;
         }
         // SAFETY: our fence.
-        if unsafe { self.after.GetCompletedValue() } == u64::MAX {
-            return false;
-        }
-        let value = self.after_sent.sent();
-        if value != 0 {
+        let completed = unsafe { self.after.GetCompletedValue() };
+        staging_ready(completed, self.after_sent.sent(), |value| {
             // SAFETY: live queue and our fence; signal was sent.
             if let Err(e) = unsafe { graphics.Wait(&self.after, value) } {
                 crate::pacing::unpaced!(warn, error = %e, "presents: graphics queue wait for prior present failed");
                 return false;
             }
-        }
-        true
+            true
+        })
     }
 
     pub(crate) fn staging(
@@ -723,6 +725,20 @@ impl Present<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_reuse_waits_only_for_pending_reads_and_fails_closed() {
+        for (done, sent) in [(0, 0), (7, 7), (8, 7)] {
+            assert!(staging_ready(done, sent, |_| panic!("redundant queue wait")));
+        }
+        assert!(!staging_ready(u64::MAX, 7, |_| panic!("device removed")));
+        for success in [false, true] {
+            assert_eq!(staging_ready(6, 7, |target| {
+                assert_eq!(target, 7);
+                success
+            }), success);
+        }
+    }
 
     #[test]
     fn the_present_queue_is_tagged_render_present_and_falls_back_to_present_on_older_drivers() {
