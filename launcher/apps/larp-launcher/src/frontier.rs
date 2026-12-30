@@ -2497,11 +2497,16 @@ pub fn scoped_env(
         out.entry("LARP_RT_GI_ULTRA".into())
             .or_insert_with(|| "1".into());
     }
+    if let Some(value) = h.inherited.get("LARP_FULL_REFLECTIONS").filter(|v| !v.trim().is_empty()) {
+        out.insert("LARP_FULL_REFLECTIONS".into(), value.clone());
+    } else if opt.get("full_reflections").and_then(|v| larp_settings_core::toml::parse_tolerant_bool(v)) == Some(true) {
+        out.insert("LARP_FULL_REFLECTIONS".into(), "1".into());
+    }
     for (k, v) in env {
         if larp_settings::lmb_config::is_retired_ownership_override(k) {
             continue;
         }
-        if !l.catalog.settings.iter().any(|s| s.env.as_ref() == Some(k)) {
+        if k != "LARP_FULL_REFLECTIONS" && !l.catalog.settings.iter().any(|s| s.env.as_ref() == Some(k)) {
             warnings.push(format!("uncatalogued override {k}"))
         }
         if v.is_empty() {

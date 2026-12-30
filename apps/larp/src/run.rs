@@ -527,7 +527,7 @@ pub fn run(
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::lod_scale(&hash, image.base());
-    crate::hooks::rt_ultra(&hash, image.base())?;
+    crate::hooks::rt_ultra(&hash, image.base(), image.info().size_of_image as usize)?;
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
     crate::hooks::dyn_compaction(&hash, image.base());
@@ -1214,7 +1214,7 @@ mod menu_choice_tests {
             ("fg_camera", &["projection", "real"]),
             ("prompts", &["steam", "keys", "xbox", "playstation"]),
             ("vsync", &["0", "1"]), ("ds_haptics", &["0", "1"]),
-            ("rt_gi_ultra", &["0", "1"]), ("vignette", &["0", "1"]),
+            ("rt_gi_ultra", &["0", "1"]), ("full_reflections", &["0", "1"]), ("vignette", &["0", "1"]),
         ] {
             let (_, _, decode) = super::MENU_VARS.into_iter().chain(super::SHEET_VARS)
                 .find(|(name, ..)| *name == key).unwrap();

@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
-use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, VirtualProtect};
+use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, VirtualProtect};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 /// `jmp [rip+0]`, followed by the address.
@@ -386,23 +386,40 @@ pub fn near_data(target: usize, len: usize) -> Result<usize, DetourError> {
 /// `new` is code that may stand there; no thread is executing those bytes
 /// (patches go in before the title runs).
 pub unsafe fn patch(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourError> {
+    unsafe { patch_bytes(target, old, new, true) }
+}
+
+/// Compare and replace a data block before the title starts. A failed comparison or
+/// protection change leaves the block untouched.
+///
+/// # Safety
+/// The range must be mapped title data with uniform page protection. No other
+/// thread may access the range until the caller finishes the patch.
+pub unsafe fn patch_data(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourError> {
+    unsafe { patch_bytes(target, old, new, false) }
+}
+
+unsafe fn patch_bytes(target: usize, old: &[u8], new: &[u8], code: bool) -> Result<(), DetourError> {
     let len = old.len();
     if len == 0 || new.len() != len {
         return Err(DetourError::Length(new.len()));
     }
-    // SAFETY: mapped code, by contract; made writable for the write and
+    // SAFETY: mapped bytes, by contract; made writable for the write and
     // given its protection back.
     unsafe {
         if std::slice::from_raw_parts(target as *const u8, len) != old {
             return Err(DetourError::OtherCode(target));
         }
         let mut before = 0u32;
-        if VirtualProtect(target as *const _, len, PAGE_EXECUTE_READWRITE, &mut before) == 0 {
+        let writable = if code { PAGE_EXECUTE_READWRITE } else { PAGE_READWRITE };
+        if VirtualProtect(target as *const _, len, writable, &mut before) == 0 {
             return Err(DetourError::Protect(target));
         }
         std::ptr::copy_nonoverlapping(new.as_ptr(), target as *mut u8, len);
         VirtualProtect(target as *const _, len, before, &mut before);
-        FlushInstructionCache(GetCurrentProcess(), target as *const _, len);
+        if code {
+            FlushInstructionCache(GetCurrentProcess(), target as *const _, len);
+        }
     }
     Ok(())
 }

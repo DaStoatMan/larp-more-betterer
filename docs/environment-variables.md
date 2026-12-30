@@ -27,7 +27,7 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 ### Reflections
 | Variable | Values | Default | Description |
 |---|---|---|---|
-| `LARP_FULL_REFLECTIONS` | `0`, `1` | `0` | Traces reflections on solid surfaces, glass and water at full grid resolution on Low, Medium and High. Requires the supported retail build and active reflection hooks. Set `full_reflections = true` under `[graphics]` in `lmb.toml` or enable **Full-detail reflections** in the launcher, then restart. Increases GPU work. The opaque rate control still controls grazing-angle culling; the full grid stays enabled for the session. |
+| `LARP_FULL_REFLECTIONS` | `0`, `1` | `0` | Startup-only runtime quality-table override. Traces reflections on solid surfaces, glass and water at full grid resolution on Low, Medium and High. Requires the supported retail build and active reflection hooks. Set `full_reflections = true` under `[graphics]` in `lmb.toml` or enable **Full-detail reflections** in the launcher, then restart. Increases GPU work. `LARP_RR_FULL_RATE=1` still disables opaque grazing-angle culling; `0` or `auto` cannot restore the half grid while full detail is active. This setting does not change pipeline selection or shader cache identity. |
 
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |

@@ -1172,6 +1172,7 @@ pub fn game_setting_location<'a>(key: &'a str) -> (&'static str, &'a str) {
         | "frame_generation"
         | "reflex"
         | "vram_limit"
+        | "full_reflections"
         | "tree_tessellation_enabled" => ("graphics", key),
         _ => ("graphics.game", key),
     }
@@ -1196,6 +1197,7 @@ pub static CANONICAL_GAME_KEYS: &[(&str, &str, &str)] = &[
     ("graphics", "frame_generation", "frame_generation"),
     ("graphics", "reflex", "reflex"),
     ("graphics", "vram_limit", "vram_limit"),
+    ("graphics", "full_reflections", "full_reflections"),
     ("graphics", "tree_tessellation_enabled", "tree_tessellation_enabled"),
 ];
 
@@ -1303,7 +1305,7 @@ pub fn toml_to_engine_game_value(key: &str, val: &LmbValue) -> Option<String> {
             let degrees = val.as_i64()?;
             FIRST_PERSON_FOV_DEGREES.contains(&degrees).then(|| degrees.to_string())
         }
-        "tree_tessellation_enabled" | "motion_blur" | "first_person" => {
+        "tree_tessellation_enabled" | "motion_blur" | "first_person" | "full_reflections" => {
             let b = val.as_bool()?;
             Some(if b { "on" } else { "off" }.to_owned())
         }
@@ -1410,7 +1412,7 @@ pub fn engine_game_value_to_toml(key: &str, text: &str) -> Option<LmbValue> {
                 Some(LmbValue::Str(trimmed.to_owned()))
             }
         }
-        "tree_tessellation_enabled" | "first_person" => Some(LmbValue::Bool(parse_tolerant_bool(t).unwrap_or(false))),
+        "tree_tessellation_enabled" | "first_person" | "full_reflections" => Some(LmbValue::Bool(parse_tolerant_bool(t).unwrap_or(false))),
         "first_person_fov" => Some(LmbValue::Int(
             t.parse::<i64>().ok().filter(|degrees| FIRST_PERSON_FOV_DEGREES.contains(degrees)).unwrap_or(0),
         )),

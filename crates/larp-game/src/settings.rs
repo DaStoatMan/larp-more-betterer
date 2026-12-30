@@ -55,6 +55,8 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// Full-grid reflections at every quality tier, applied before the title starts.
+    FullReflections,
     /// The layer's video memory limit as a share of the card's own memory
     /// (`larp_gpu::cardmem::ask_percent`): 0 off, else 50 to 90.
     VramLimit,
@@ -103,6 +105,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
+            Target::FullReflections => Some("off"),
             Target::VramLimit => Some("off"),
             Target::TextureBias => Some("auto"),
             Target::ManualMipBias => Some("default"),
@@ -136,6 +139,7 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::FullReflections
             | Target::VramLimit
             | Target::TextureBias
             | Target::ManualMipBias
@@ -500,6 +504,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
         env: Some("LARP_TEXTURE_DETAIL"),
+    },
+    Setting {
+        key: "full_reflections",
+        page: Page::Picture,
+        label: "Full-detail reflections",
+        about: "Trace reflections on solid surfaces, glass and water at full grid resolution.",
+        target: Target::FullReflections,
+        choices: SWITCH,
+        when: When::Start("the title's quality table is changed at the start"),
+        env: Some("LARP_FULL_REFLECTIONS"),
     },
     Setting {
         key: "vram_limit",
@@ -1028,6 +1042,18 @@ mod tests {
             assert_eq!(s.choices, QUALITY, "{key}");
             assert_eq!(s.when, When::Reset, "{key}");
         }
+    }
+
+    #[test]
+    fn full_reflections_is_a_start_only_picture_option() {
+        let s = option("full_reflections");
+        assert_eq!(s.target, Target::FullReflections);
+        assert_eq!(s.page, super::Page::Picture);
+        assert_eq!(s.choices, super::SWITCH);
+        assert_eq!(s.when, When::Start("the title's quality table is changed at the start"));
+        assert_eq!(s.env, Some("LARP_FULL_REFLECTIONS"));
+        assert_eq!(s.target.layer_default(), Some("off"));
+        assert!(!s.target.in_block());
     }
 
     #[test]

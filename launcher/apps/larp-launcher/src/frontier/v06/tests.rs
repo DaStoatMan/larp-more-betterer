@@ -1718,6 +1718,23 @@ fn menu_mfg_controls_auto_and_effective_request() -> Result<()> {
 }
 
 #[test]
+fn full_reflections_exports_only_when_requested_and_env_ini_can_override_or_clear() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let l = legacy::load_for(legacy::V06)?;
+    let key = "LARP_FULL_REFLECTIONS";
+    for (enabled, override_value, expected) in [
+        (false, None, None), (true, None, Some("1")),
+        (true, Some("0"), Some("0")), (true, Some(""), None),
+    ] {
+        let opts = Map::from([("full_reflections".into(), if enabled { "on" } else { "off" }.into())]);
+        let overrides = override_value.map_or_else(Map::new, |v| Map::from([(key.into(), v.into())]));
+        let (vars, _) = scoped_env(dir.path(), &l, &opts, &Map::new(), &overrides, &Host::default())?;
+        assert_eq!(vars.get(key).map(String::as_str), expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn v070_quick_wins_env_exports() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let l = legacy::load_for(legacy::V06)?;

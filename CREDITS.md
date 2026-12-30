@@ -54,6 +54,6 @@ cargo build --locked --release --target x86_64-pc-windows-msvc -p larp-launcher
 
 ## Third-party notices
 
-Smooth weather transitions are adapted from Tequila (`ae7d99a5`). Full-detail reflections are adapted from Tequila (`1c78bcfe`, `5c153cc8`, `61772cc2`) and build on Beer's reflection grid findings, credited upstream through larp-more-better and freyandere.
+Smooth weather transitions are adapted from Tequila (`ae7d99a5`). The full-detail quality-table switches and active-grid upscale check are adapted from Tequila (`1c78bcfe`, `5c153cc8`, `61772cc2`), with credit to VK and Beer's reflection grid findings. LMB integrates them with its existing RT Ultra, opaque culling, and pane rate controls.
 
 See [`LICENSE`](LICENSE) for the `GPL-3.0-or-later` license text and [`packaging/frontier-launcher/THIRD-PARTY.txt`](packaging/frontier-launcher/THIRD-PARTY.txt) for unmodified redistributable runtime libraries, statically linked open-source libraries (`libdeflate` 1.27 under `MIT`, `libopus` 1.5.2 under `BSD-3-Clause`) and `RenoDX` (`MIT`, Carlos Lopez / `clshortfuse` and contributors).

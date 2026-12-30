@@ -229,6 +229,7 @@ pub struct GraphicsConfig {
     pub dlss_nr_skin: u32,
     pub rt_ultra: String,
     pub rt_gi_ultra: bool,
+    pub full_reflections: bool,
     pub depth_of_field: bool,
     pub vignette: bool,
     pub heatwave: bool,
@@ -279,6 +280,7 @@ impl Default for GraphicsConfig {
             dlss_nr_skin: 50,
             rt_ultra: "off".into(),
             rt_gi_ultra: false,
+            full_reflections: false,
             depth_of_field: true,
             vignette: true,
             heatwave: true,
@@ -788,6 +790,7 @@ impl LmbConfig {
         write_u32(out, "dlss_nr_skin", copy.graphics.dlss_nr_skin);
         write_str(out, "rt_ultra", &copy.graphics.rt_ultra);
         write_bool(out, "rt_gi_ultra", copy.graphics.rt_gi_ultra);
+        write_bool(out, "full_reflections", copy.graphics.full_reflections);
         write_bool(out, "depth_of_field", copy.graphics.depth_of_field);
         write_bool(out, "vignette", copy.graphics.vignette);
         write_bool(out, "heatwave", copy.graphics.heatwave);
@@ -1597,6 +1600,11 @@ impl LmbConfig {
                 "rt_gi_ultra" => {
                     if let Some(b) = as_bool(&val) {
                         self.graphics.rt_gi_ultra = b;
+                    }
+                }
+                "full_reflections" => {
+                    if let Some(b) = as_bool(&val) {
+                        self.graphics.full_reflections = b;
                     }
                 }
                 "depth_of_field" => {
@@ -2821,6 +2829,10 @@ my_list = [\"a\", \"b\"]\n";
         cfg.edit_document(|doc| doc.set("graphics", "full_reflections", LmbValue::Bool(true)));
         let mut reloaded = LmbConfig::from_document(LmbDoc::parse(&cfg.document().to_toml()));
         assert_eq!(get(&reloaded), Some(true));
+        assert!(reloaded.graphics.full_reflections);
+        reloaded.graphics.full_reflections = false;
+        assert_eq!(get(&reloaded), Some(false));
+        reloaded.graphics.full_reflections = true;
         reloaded.apply_profile("series-s").unwrap();
         assert!(!get(&reloaded).unwrap_or_default());
     }

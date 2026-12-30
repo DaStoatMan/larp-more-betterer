@@ -385,3 +385,13 @@ fn menu_choices_with_probe(
 fn menu_sets(key: &str, in_env: bool, bench: bool) -> bool {
     !in_env && !(bench && matches!(key, "perf_overlay" | "hdr" | "rt_ultra" | "dlss_preset" | "frame_warp" | "dlss_nr" | "vsync" | "vignette" | "ds_haptics" | "rt_gi_ultra"))
 }
+
+#[test]
+fn full_reflections_is_a_runtime_startup_switch_not_a_pipeline_variable() {
+    let (key, var, parse) = SHEET_VARS.iter().find(|(key, _, _)| *key == "full_reflections").copied().unwrap();
+    assert_eq!(var, "LARP_FULL_REFLECTIONS");
+    assert_eq!(parse("1"), Some("1"));
+    assert!(menu_sets(key, false, false));
+    assert!(!menu_sets(key, true, false));
+    assert!(!PIPELINE_VARS.contains(&var));
+}

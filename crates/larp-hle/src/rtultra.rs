@@ -16,9 +16,12 @@
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 
+mod reflection_table;
+use reflection_table::Baseline;
+
 // Retail build ray-tracing quality table (stride 0x100): High (Q2) and Ultra (Q3) rows.
-const Q2: usize = 0x06B4_D960;
-const Q3: usize = 0x06B4_DA60;
+const Q2: usize = reflection_table::BASE + 2 * reflection_table::STRIDE;
+const Q3: usize = Q2 + reflection_table::STRIDE;
 const Q3_PROBE_SPACING: usize = Q3;
 const Q3_PROBE_MULT: usize = Q3 + 0x04;
 const Q3_PROBE_SCALE: usize = Q3 + 0x0C;
@@ -31,9 +34,9 @@ const GI_TIER: usize = 0x06B4_DEF4;
 const SR_UPSCALE: usize = 0x06B4_DF58;
 const PROBE_CLAMP: usize = 0x06B4_DC88;
 const STOCK_PROBE_CLAMP: i32 = 32;
-const HALF_RATE_ROWS: [usize; 3] = [Q2 - 0x200, Q2 - 0x100, Q2];
+const HALF_RATE_ROWS: [usize; 3] = [reflection_table::BASE, Q2 - reflection_table::STRIDE, Q2];
 const GI_ROWS: [usize; 4] = [HALF_RATE_ROWS[0], HALF_RATE_ROWS[1], HALF_RATE_ROWS[2], Q3];
-const OPAQUE_GRID_SHIFT: usize = 0x20;
+const OPAQUE_GRID_SHIFT: usize = reflection_table::GRID;
 const PANE_GRID_SHIFTS: [usize; PANES] = [0x24, 0x28];
 const GRID_SHIFT_READS: [(usize, &[u8]); 5] = [
     (0x01EE_AA4A, &[0xE8, 0xC1, 0x73, 0x56, 0x03]),
@@ -430,10 +433,9 @@ unsafe fn sync_pane_picks(base: usize) {
     if picks == 0 || base == 0 {
         return;
     }
-    let tier = unsafe { read::<i32>(base, GI_TIER) }.clamp(0, 3) as usize;
-    let row = GI_ROWS[tier];
+    let row = unsafe { active_grid_row(base) };
     for (pane, shift) in PANE_GRID_SHIFTS.into_iter().enumerate() {
-        let full = unsafe { read::<u8>(base, row + shift) } == 0;
+        let full = row.is_some_and(|row| unsafe { read::<u32>(base, row + shift) } == 0);
         unsafe { write(picks, pane, u8::from(full)) };
     }
 }
@@ -470,10 +472,10 @@ unsafe fn retail_grid_reads(base: usize) -> bool {
     })
 }
 
-unsafe fn stock_panes(base: usize) -> Option<StockPanes> {
+unsafe fn stock_panes(base: usize, baseline: Baseline) -> Option<StockPanes> {
     let code = unsafe { retail_grid_reads(base) };
     let rows = PANE_GRID_SHIFTS.iter().all(|shift| {
-        HALF_RATE_ROWS.iter().all(|row| unsafe { read::<u32>(base, row + shift) } == 1)
+        HALF_RATE_ROWS.iter().all(|row| unsafe { read::<u32>(base, row + shift) } == baseline.shift())
             && unsafe { read::<u32>(base, Q3 + shift) } == 0
     });
     (code && rows).then(|| StockPanes {
@@ -484,12 +486,12 @@ unsafe fn stock_panes(base: usize) -> Option<StockPanes> {
 
 #[cfg(test)]
 unsafe fn arm_pane_rates(base: usize, reset_hooked: bool, destroy_hooked: bool, resolves_by_grid: bool) {
-    unsafe { arm_pane_rates_with_picks(base, reset_hooked, destroy_hooked, resolves_by_grid, false) };
+    unsafe { arm_pane_rates_with_picks(base, reset_hooked, destroy_hooked, resolves_by_grid, Baseline::Half, false) };
 }
 
-unsafe fn arm_pane_rates_with_picks(base: usize, reset_hooked: bool, destroy_hooked: bool, resolves_by_grid: bool, picks_ready: bool) {
+unsafe fn arm_pane_rates_with_picks(base: usize, reset_hooked: bool, destroy_hooked: bool, resolves_by_grid: bool, baseline: Baseline, picks_ready: bool) {
     let observed = PANES_OBSERVED.load(Acquire);
-    let stock = unsafe { stock_panes(base) };
+    let stock = unsafe { stock_panes(base, baseline) };
     let safe = observed && reset_hooked && destroy_hooked && resolves_by_grid && stock.is_some();
     if !safe || !(picks_ready || unsafe { pick_resolves_by_pane(base) }) {
         tracing::warn!(
@@ -563,6 +565,7 @@ impl ReflectionRate {
 
 struct StockRows {
     base: usize,
+    grid: Baseline,
     culls: [[f32; 2]; 4],
     diag_rate: Option<ReflectionRate>,
 }
@@ -625,7 +628,7 @@ unsafe fn take_reflection_rate(base: usize, select: impl FnOnce(&StockRows) -> R
     let cull = |i: usize| if rate == ReflectionRate::Full { NEVER_CULL } else { stock.culls[i] };
     for (i, row) in HALF_RATE_ROWS.into_iter().enumerate() {
         unsafe {
-            write(base, row + OPAQUE_GRID_SHIFT, u32::from(rate == ReflectionRate::Half && !FULL_REFLECTIONS.load(Relaxed)));
+            write(base, row + OPAQUE_GRID_SHIFT, if rate == ReflectionRate::Half { stock.grid.shift() } else { 0 });
             write(base, row + OPAQUE_CULL_REMAP, cull(i));
         }
     }
@@ -637,10 +640,10 @@ unsafe fn take_reflection_rate(base: usize, select: impl FnOnce(&StockRows) -> R
     tracing::info!(rate = rate.as_str(), "RT Ultra: opaque reflection rate taken");
 }
 
-unsafe fn arm_full_rate(base: usize, asked: Option<bool>, destroy_hooked: bool, resolves_by_grid: bool) {
+unsafe fn arm_full_rate(base: usize, asked: Option<bool>, destroy_hooked: bool, resolves_by_grid: bool, grid: Baseline) {
     let stock = HALF_RATE_ROWS
         .iter()
-        .all(|row| unsafe { read::<u32>(base, row + OPAQUE_GRID_SHIFT) } == 1);
+        .all(|row| unsafe { read::<u32>(base, row + OPAQUE_GRID_SHIFT) } == grid.shift());
     let upscale = UPSCALE_OK.load(Relaxed);
     if !(stock && upscale && destroy_hooked && resolves_by_grid) {
         if asked.is_some() {
@@ -650,7 +653,7 @@ unsafe fn arm_full_rate(base: usize, asked: Option<bool>, destroy_hooked: bool, 
     }
     let [low, medium, high] = HALF_RATE_ROWS;
     let culls = [low, medium, high, Q3].map(|row| unsafe { read(base, row + OPAQUE_CULL_REMAP) });
-    *STOCK_ROWS.lock().unwrap_or_else(|e| e.into_inner()) = Some(StockRows { base, culls, diag_rate: None });
+    *STOCK_ROWS.lock().unwrap_or_else(|e| e.into_inner()) = Some(StockRows { base, grid, culls, diag_rate: None });
     unsafe { take_reflection_rate(base, |_| ReflectionRate::of_boot(asked)) };
 }
 
@@ -737,19 +740,23 @@ unsafe fn guard_q3(base: usize) -> u32 {
     n
 }
 
+unsafe fn active_grid_row(base: usize) -> Option<usize> {
+    let tier = unsafe { read::<i32>(base, GI_TIER) };
+    GI_ROWS.get(tier as usize).copied()
+}
+
 unsafe fn sync_upscale(base: usize) {
     unsafe { sync_pane_picks(base) };
     if UPSCALE_OK.load(Relaxed) {
         unsafe {
-            let tier: i32 = read(base, GI_TIER);
-            let (full_grid, opaque_full) = if FULL_REFLECTIONS.load(Relaxed) {
-                let flags = GI_ROWS.get(tier as usize).map(|row| read::<[u32; 3]>(base, row + OPAQUE_GRID_SHIFT));
-                let safe = tier != 3 || q3_ready();
-                (safe && flags == Some([0; 3]), safe && flags.is_some_and(|flags| flags[0] == 0))
-            } else {
-                let full = FULL_RATE.load(Relaxed) || tier == 3 && q3_ready();
-                (full, full)
-            };
+            let full_detail = FULL_REFLECTIONS.load(Relaxed);
+            let (full_grid, opaque_full) = active_grid_row(base).map_or((false, false), |row| {
+                let flags = read::<[u32; 3]>(base, row + OPAQUE_GRID_SHIFT);
+                let safe = row != Q3 || q3_ready() || !full_detail && FULL_RATE.load(Relaxed);
+                // Without the boot override, pane resolves keep their independent rate.
+                let opaque = safe && (full_detail || FULL_RATE.load(Relaxed) || row == Q3) && flags[0] == 0;
+                (opaque && (!full_detail || flags == [0; 3]), opaque)
+            });
             write(base, SR_UPSCALE, u8::from(!full_grid));
             larp_gpu::rrhit::set_full_res_reflections(opaque_full);
         }
@@ -888,7 +895,7 @@ unsafe fn release_shared_tile_lists(base: usize, before: &str) {
 }
 
 /// Install on the verified Classic retail image before its render threads start.
-pub fn install(base: usize, full_reflections: bool) -> bool {
+pub fn install(base: usize, size: usize, hash: &str) -> bool {
     let guarded = prepare_globals(base);
     let reset = unsafe { larp_loader::callhook::hook_entry(base + SR_RESET, &SR_RESET_ENTRY, on_sr_reset) };
     let destroy = unsafe { larp_loader::callhook::hook_entry(base + SR_DESTROY, &SR_DESTROY_ENTRY, on_sr_destroy) };
@@ -903,45 +910,44 @@ pub fn install(base: usize, full_reflections: bool) -> bool {
     if let Err(e) = &destroy {
         tracing::warn!("RT Ultra: SR_DESTROY hook not placed ({e}); GI Ultra stays held at High");
     }
-    unsafe { prepare_reflections(base, full_reflections, reset.is_ok(), destroy.is_ok(), frame_update.is_ok()) };
+    unsafe { prepare_reflections(base, size, hash, crate::settings::full_reflections(), (reset.is_ok(), destroy.is_ok(), frame_update.is_ok()), boot_full_rate()) };
     install_tuning(base, guarded, reset.is_ok() && destroy.is_ok());
     reset.is_ok()
 }
 
-unsafe fn prepare_reflections(base: usize, full_reflections: bool, reset: bool, destroy: bool, frame: bool) {
+unsafe fn prepare_reflections(base: usize, size: usize, hash: &str, requested: bool, hooks: (bool, bool, bool), asked: Option<bool>) {
+    let (reset, destroy, frame) = hooks;
     unsafe {
         let by_grid = pick_resolves_by_grid(base);
-        // Validate the table before either independent rate control mutates it.
-        let full_detail = full_reflections && UPSCALE_OK.load(Relaxed) && reset
-            && destroy && frame && by_grid && stock_reflection_grids(base)
-            && pick_resolves_by_pane(base);
-        arm_full_rate(base, boot_full_rate(), destroy, by_grid);
-        arm_pane_rates_with_picks(base, reset, destroy, by_grid, full_detail);
-        if full_detail {
-            enable_full_detail(base);
-        } else if full_reflections {
-            tracing::warn!("LARP_FULL_REFLECTIONS: retail grid, resolve or hook check failed; leaving the full-detail override off");
+        let mut grid = Baseline::Half;
+        let mut picks_ready = false;
+        if requested {
+            let result = reflection_table::prepare(base, size, hash).map_err(str::to_owned).and_then(|patch| {
+                if UPSCALE_OK.load(Relaxed) && reset && destroy && frame && by_grid && retail_grid_reads(base) {
+                    picks_ready = pick_resolves_by_pane(base);
+                    if picks_ready {
+                        return patch.apply().map_err(|err| err.to_string());
+                    }
+                }
+                Err("reflection grid, resolve or hook check failed".into())
+            });
+            match result {
+                Ok(()) => grid = Baseline::Full,
+                Err(err) => tracing::warn!("LARP_FULL_REFLECTIONS: {err}; leaving the full-detail override off"),
+            }
+        }
+        // Capture the validated baseline before either rate controller takes its first rate.
+        arm_pane_rates_with_picks(base, reset, destroy, by_grid, grid, picks_ready);
+        arm_full_rate(base, asked, destroy, by_grid, grid);
+        if grid == Baseline::Full {
+            FULL_REFLECTIONS.store(true, Relaxed);
+            for full in &PANES_FULL_RATE {
+                full.store(true, Release);
+            }
+            sync_upscale(base);
+            tracing::info!("LARP_FULL_REFLECTIONS: full grids enabled on Low, Medium and High");
         }
     }
-}
-
-// Full-detail reflections from Tequila, based on Beer's retail grid findings.
-unsafe fn stock_reflection_grids(base: usize) -> bool {
-    unsafe {
-        retail_grid_reads(base)
-            && HALF_RATE_ROWS.iter().all(|row| read::<[u32; 3]>(base, row + OPAQUE_GRID_SHIFT) == [1; 3])
-            && read::<[u32; 3]>(base, Q3 + OPAQUE_GRID_SHIFT) == [0; 3]
-    }
-}
-
-unsafe fn enable_full_detail(base: usize) {
-    FULL_REFLECTIONS.store(true, Relaxed);
-    unsafe { keep_full_detail_grids(base) };
-    for full in &PANES_FULL_RATE {
-        full.store(true, Release);
-    }
-    unsafe { sync_upscale(base) };
-    tracing::info!("LARP_FULL_REFLECTIONS: full grids enabled on Low, Medium and High");
 }
 
 unsafe fn keep_full_detail_grids(base: usize) {
@@ -1412,7 +1418,7 @@ mod tests {
             write(base, GI_TIER, 2i32);
         }
         let row = || (unsafe { read::<i32>(base, Q3_PROBE_SPACING) }, Q3_CAPS.map(|cap| unsafe { read::<i32>(base, cap) }));
-        prepare_baked(base, larp_game::RETAIL_BLAKE3, None);
+        prepare_baked_with(base, 0x0880_0000, larp_game::RETAIL_BLAKE3, false, None);
         assert!(!q3_ready());
         assert_eq!(row(), (8, [16; 3]));
 
@@ -1446,7 +1452,7 @@ mod tests {
         let mock = title_guard::Guarded::new(0x0880_0000);
         let page = SR_SPATIAL & !0xfff;
         mock.guard(page, page + 0x1000);
-        assert!(!install(mock.base, false));
+        assert!(!install(mock.base, 0x0880_0000, larp_game::RETAIL_BLAKE3));
         frame();
         unsafe { on_sr_reset(std::ptr::null_mut()) };
         BASE.store(0, Relaxed);
@@ -1466,7 +1472,7 @@ mod tests {
             write(base, GI_TIER, 3i32);
             write(base, SR_SPATIAL, 4i32);
         }
-        assert!(!install(base, false));
+        assert!(!install(base, 0x0880_0000, larp_game::RETAIL_BLAKE3));
         assert!(!q3_ready());
         unsafe { on_sr_reset(std::ptr::null_mut()) };
         assert_eq!(unsafe { read::<u8>(base, SR_UPSCALE) }, 1);
@@ -1572,7 +1578,7 @@ mod tests {
                 write(base, GI_TIER, 2i32);
                 write(base, SR_UPSCALE, 1u8);
                 UPSCALE_OK.store(upscale_ok, Relaxed);
-                arm_full_rate(base, asked, hooked, by_grid);
+                arm_full_rate(base, asked, hooked, by_grid, Baseline::Half);
                 sync_upscale(base);
                 (
                     HALF_RATE_ROWS.map(|row| (read::<[u32; 3]>(base, row + 0x20), read::<[f32; 2]>(base, row + 0x80))),
@@ -1744,7 +1750,7 @@ mod tests {
             (retail, false, Some("1"), false),
             (retail, true, Some("1"), true),
         ] {
-            let title = testing::ReflectionTitle::baked(hash, observed, setting);
+            let title = testing::ReflectionTitle::baked(hash, observed, setting == Some("1"), None);
             assert_eq!(FULL_REFLECTIONS.load(Relaxed), enabled);
             if !enabled {
                 assert_eq!(title.pane_shifts(), [[1, 1, 1, 0]; PANES]);
@@ -1772,18 +1778,19 @@ mod tests {
 
     #[test]
     fn full_detail_requires_stock_grids_and_survives_reflection_resets() {
-        let title = testing::ReflectionTitle::booted(Some(true));
-        let base = BASE.load(Relaxed);
-        unsafe {
-            assert!(!stock_reflection_grids(base), "an already modified opaque grid fails validation");
-            write(base, HALF_RATE_ROWS[0] + OPAQUE_GRID_SHIFT, [1u32, 0, 1]);
-            assert!(!stock_reflection_grids(base), "a modified pane grid fails validation");
-            for row in HALF_RATE_ROWS {
-                write(base, row + OPAQUE_GRID_SHIFT, [1u32; 3]);
-            }
-            assert!(stock_reflection_grids(base));
-            enable_full_detail(base);
+        for (raw, rr, cull) in [
+            ("0", true, testing::STOCK_CULL), ("auto", false, testing::STOCK_CULL),
+            ("auto", true, NEVER_CULL), ("1", false, NEVER_CULL),
+        ] {
+            let title = testing::ReflectionTitle::baked(larp_game::RETAIL_BLAKE3, true, true, full_rate_asked(Some(raw), rr));
+            assert_eq!(title.rows(), ([[0; 3]; 3], [cull; 4], 0), "{raw} rr={rr}");
+            assert_eq!(FULL_RATE.load(Relaxed), cull == NEVER_CULL);
+            assert!(larp_gpu::rrhit::full_res_reflections());
+            assert_eq!(STOCK_ROWS.lock().unwrap().as_ref().unwrap().grid, Baseline::Full);
+            assert_eq!(STOCK_PANES.lock().unwrap().as_ref().unwrap().shifts, [[0; 3]; PANES]);
         }
+        let title = testing::ReflectionTitle::baked(larp_game::RETAIL_BLAKE3, true, true, Some(true));
+        let base = BASE.load(Relaxed);
         let picks = PANE_PICKS.load(Acquire);
         assert_ne!(picks, 0);
         // Classic doesn't use the recreation observer from the PC renderer.
@@ -1999,7 +2006,7 @@ mod tests {
             let base = mock.base;
             unsafe {
                 testing::retail_grid_shifts(base);
-                assert!(stock_panes(base).is_some());
+                assert!(stock_panes(base, Baseline::Half).is_some());
                 write(base, at, other);
                 BASE.store(base, Relaxed);
                 assert!(pick_resolves_by_grid(base));
@@ -2167,12 +2174,15 @@ fn boot_full_rate() -> Option<bool> {
 }
 
 /// The validated image already supplies the reset and destroy entry points.
-pub fn prepare_baked(base: usize, hash: &str, full_reflections: Option<&str>) {
+pub fn prepare_baked(base: usize, size: usize, hash: &str) {
+    prepare_baked_with(base, size, hash, crate::settings::full_reflections(), boot_full_rate());
+}
+
+fn prepare_baked_with(base: usize, size: usize, hash: &str, requested: bool, asked: Option<bool>) {
     let guarded = prepare_globals(base);
-    let requested = full_reflections.and_then(crate::settings::lmb_config::parse_tolerant_bool).unwrap_or(false);
     // The DLL installs the pane observer only after its frame hook succeeds.
-    let ready = hash.eq_ignore_ascii_case(larp_game::RETAIL_BLAKE3) && PANES_OBSERVED.load(Acquire);
-    unsafe { prepare_reflections(base, requested, true, true, ready) };
+    let ready = PANES_OBSERVED.load(Acquire);
+    unsafe { prepare_reflections(base, size, hash, requested, (true, true, ready), asked) };
     install_tuning(base, guarded, true);
 }
 
@@ -2250,12 +2260,12 @@ pub(crate) mod testing {
             Self { mock, _serial: serial }
         }
 
-        pub(super) fn baked(hash: &str, observed: bool, setting: Option<&str>) -> Self {
+        pub(super) fn baked(hash: &str, observed: bool, requested: bool, asked: Option<bool>) -> Self {
             let title = Self::stock();
             if observed {
                 observe_pane_recreation();
             }
-            prepare_baked(title.mock.base, hash, setting);
+            prepare_baked_with(title.mock.base, 0x0880_0000, hash, requested, asked);
             title
         }
 
@@ -2266,7 +2276,7 @@ pub(crate) mod testing {
                 UPSCALE_OK.store(true, Relaxed);
                 BASE.store(mock.base, Relaxed);
                 assert!(pick_resolves_by_grid(mock.base));
-                arm_full_rate(mock.base, asked, true, true);
+                arm_full_rate(mock.base, asked, true, true, Baseline::Half);
                 observe_pane_recreation();
                 arm_pane_rates(mock.base, true, true, true);
             }

@@ -3545,10 +3545,10 @@ bad_line_without_equals
         let live_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Live).count();
         let reset_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::FrameReset).count();
         let restart_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Restart).count();
-        assert_eq!(REGISTRY.len(), 112);
+        assert_eq!(REGISTRY.len(), 113);
         assert_eq!(live_count, 67);
         assert_eq!(reset_count, 20);
-        assert_eq!(restart_count, 25);
+        assert_eq!(restart_count, 26);
 
         for def in REGISTRY {
             let full = format!("{}.{}", def.section, def.key);
@@ -5000,6 +5000,28 @@ bad_line_without_equals
             assert_eq!(super::super::asked_bvh_tier(), None);
             assert_eq!(overlay::lock_reason(&boot.state, UiSettingId::RawBvhQuality), Some(larp_ingame_ui::host::LockReason::Launch));
         });
+    }
+
+    #[test]
+    fn full_reflections_only_applies_at_start_and_persists_the_graphics_switch() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("full-reflections-restart");
+        let lmb = dir.join("lmb.toml");
+        let seed = "[graphics]\nfull_reflections = false\n";
+        std::fs::write(&lmb, seed).unwrap();
+        lmb_config::set_active_path(Some(lmb.clone()));
+        let mut s = fresh_state(dir.join("settings.ini"));
+        let running = super::super::full_reflections();
+        let (ephemeral, _) = apply_batch(&parse_batch("@persist = false\ngraphics.full_reflections = on\n"), Some(&mut s));
+        assert_eq!(ephemeral[0].status, ApplyStatus::Start);
+        assert_eq!(ephemeral[0].effective, None);
+        assert_eq!(std::fs::read_to_string(&lmb).unwrap(), seed);
+        let (saved, _) = apply_batch(&parse_batch("@persist = true\ngraphics.full_reflections = on\n"), Some(&mut s));
+        assert_eq!(saved[0].status, ApplyStatus::Start);
+        assert_eq!(lmb_config::LmbDocument::load_file(&lmb).unwrap().get_bool("graphics", "full_reflections"), Some(true));
+        assert_eq!(super::super::full_reflections(), running);
+        lmb_config::set_active_path(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

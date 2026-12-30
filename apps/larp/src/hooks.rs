@@ -4498,7 +4498,7 @@ pub fn settings(blake3_hex: &str, base: usize) {
 }
 
 /// Installs always-on Q3 RT guards, Experimental RT (Q2+/Q3), and live RT Ultra denoiser preset.
-pub fn rt_ultra(blake3_hex: &str, base: usize) -> anyhow::Result<()> {
+pub fn rt_ultra(blake3_hex: &str, base: usize, size: usize) -> anyhow::Result<()> {
     if larp_game::hooks::hooks(blake3_hex)
         .and_then(|h| h.lod_scale.as_ref())
         .is_none()
@@ -4506,10 +4506,7 @@ pub fn rt_ultra(blake3_hex: &str, base: usize) -> anyhow::Result<()> {
         tracing::warn!("RT Ultra: skipped (not the retail build)");
         return Ok(());
     }
-    let full_reflections = std::env::var("LARP_FULL_REFLECTIONS").ok()
-        .and_then(|value| larp_hle::settings::lmb_config::parse_tolerant_bool(&value))
-        .unwrap_or(false);
-    larp_hle::rtultra::install(base, full_reflections);
+    larp_hle::rtultra::install(base, size, blake3_hex);
     if larp_hle::settings::live() {
         return Ok(());
     }

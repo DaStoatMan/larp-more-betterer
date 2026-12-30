@@ -739,6 +739,12 @@ fn migrate_from_legacy_locked(
                         report.migrated_keys.push("graphics.rt_gi_ultra".into());
                     }
                 }
+                "full_reflections" => {
+                    if let Some(b) = parse_bool_str(v) {
+                        cfg.graphics.full_reflections = b;
+                        report.migrated_keys.push("graphics.full_reflections".into());
+                    }
+                }
                 "depth_of_field" => {
                     if let Some(b) = parse_bool_str(v) {
                         cfg.graphics.depth_of_field = b;

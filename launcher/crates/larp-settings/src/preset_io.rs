@@ -223,6 +223,12 @@ fn import_ini_preset(target: &mut LmbConfig, text: &str) -> Result<PresetImportR
                         applied += 1;
                     }
                 }
+                "full_reflections" => {
+                    if let Some(b) = parse_ini_bool(&lv) {
+                        next.graphics.full_reflections = b;
+                        applied += 1;
+                    }
+                }
                 "rr_rt_blend" => {
                     next.graphics.rr_rt_blend = RR_RT_BLEND_RETIRED.into();
                     applied += 1;

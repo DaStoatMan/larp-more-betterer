@@ -372,6 +372,12 @@ fn gi_ultra_allowed(opt_in: Option<&str>) -> bool {
 /// Whether the user enabled Ultra RT GI for this launch.
 static GI_ULTRA_INIT: std::sync::Once = std::sync::Once::new();
 static GI_ULTRA_REQ: AtomicU8 = AtomicU8::new(u8::MAX);
+static FULL_REFLECTIONS: AtomicBool = AtomicBool::new(false);
+
+/// The full-grid preference resolved during startup. The title patch has its own guards.
+pub fn full_reflections() -> bool {
+    FULL_REFLECTIONS.load(Ordering::Acquire)
+}
 
 const GI_QUALITY_AT: usize = 0x4a8;
 const LOD_SCALE_BLOCK_AT: usize = 0x524;
@@ -1057,7 +1063,7 @@ pub fn env_value(s: &Setting, text: &str) -> Option<f64> {
             let t = text.trim();
             s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value)
         }
-        Target::NvapiCvv => match text.trim().to_ascii_lowercase().as_str() {
+        Target::NvapiCvv | Target::FullReflections => match text.trim().to_ascii_lowercase().as_str() {
             "0" | "off" | "false" | "no" => Some(0.0),
             "1" | "on" | "true" | "yes" => Some(1.0),
             _ => None,
@@ -1275,6 +1281,7 @@ fn ours_status(target: Target) -> String {
         Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
+        Target::FullReflections => String::new(),
         Target::SunShadowSharpness => crate::sunreach::status(),
         Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::HdrTonemap { .. } => larp_gpu::tonemap::status(),
@@ -1303,6 +1310,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::FullReflections => FULL_REFLECTIONS.store(value == Some(1.0), Ordering::Release),
         Target::VramLimit => larp_gpu::cardmem::ask_percent(value.unwrap_or(0.0).round() as u32),
         Target::TextureBias => larp_gpu::sampler::set_upscaler_bias(value.map_or(-1.0, |v| v as f32)),
         Target::ManualMipBias => larp_gpu::sampler::set_manual_mip_bias(value.unwrap_or_default() as f32),
@@ -1612,6 +1620,7 @@ fn log_generator_shadow(file: &file::File) {
 
 pub fn load(path: PathBuf) {
     let lmb_active = lmb_config::active_path();
+    let legacy = lmb_active.is_none();
     let mut opts: Vec<Opt> = SETTINGS
         .iter()
         .map(|def| Opt {
@@ -1661,6 +1670,13 @@ pub fn load(path: PathBuf) {
                     file::values(o.def)
                 );
             }
+        }
+        // An empty override suppresses the saved choice as well as the startup export.
+        if lmb_config::build_startup_plan(&doc, false).clears("LARP_FULL_REFLECTIONS")
+            && let Some(o) = opts.iter_mut().find(|o| o.def.target == Target::FullReflections)
+        {
+            o.env = None;
+            o.wanted = None;
         }
         // Unified vignette restore: if [graphics] vignette = true, never lose to a stale 0.00 hdr_vignette.
         if doc.get_bool("graphics", "vignette") == Some(true) {
@@ -1783,6 +1799,13 @@ pub fn load(path: PathBuf) {
         .or(rain_fix_from_file)
         .unwrap_or(true);
     set_rain_fix_enabled(rain_fix_initial);
+    if legacy
+        && let Some(o) = opts.iter_mut().find(|o| o.def.target == Target::FullReflections)
+        && let Some(saved) = menu_value(&path, "full_reflections")
+        && let Some(value) = env_value(o.def, &saved)
+    {
+        o.wanted = o.def.choices.iter().position(|choice| choice.value == value);
+    }
     if std::env::var_os("LARP_MIXED_INPUT").is_none()
         && let Some(on) = menu_value(&path, "mixed_input").as_deref().and_then(parse_dof_value)
     {
@@ -2320,6 +2343,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::FullReflections
             | Target::VramLimit
             | Target::TextureBias
             | Target::ManualMipBias
@@ -2374,6 +2398,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::FullReflections
             | Target::VramLimit
             | Target::TextureBias
             | Target::ManualMipBias

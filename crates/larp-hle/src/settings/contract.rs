@@ -303,6 +303,22 @@ pub(super) fn pinned_for(list: &[&str], keep: &dyn Fn(usize) -> bool) -> Vec<Str
 }
 
 #[test]
+fn full_reflections_is_a_shared_restart_only_engine_option() {
+    use larp_settings_core::registry::{PresetScope, SettingId, When};
+    let row = REGISTRY.iter().find(|row| row.id == SettingId::FullReflections).unwrap();
+    assert_eq!((row.section, row.key, row.default), ("graphics", "full_reflections", "off"));
+    assert_eq!(row.when, When::Restart);
+    assert_eq!(row.preset_scope, PresetScope::Quality);
+    assert_eq!(row.surface, Surface::Both);
+    assert_eq!(row.backend, Backend::Engine("LARP_FULL_REFLECTIONS"));
+    let engine = SETTINGS.iter().find(|row| row.target == Target::FullReflections).unwrap();
+    assert_eq!(engine.key, row.key);
+    assert_eq!(engine.env, Some("LARP_FULL_REFLECTIONS"));
+    assert!(super::env_locks(engine));
+    assert!(matches!(engine.when, larp_game::settings::When::Start(_)));
+}
+
+#[test]
 fn law2_the_launcher_ui_allowlist_holds_no_runtime_row() {
     for location in LAUNCHER_UI_ONLY {
         let rows: Vec<&SettingDef> = REGISTRY.iter().filter(|def| format!("{}.{}", def.section, def.key) == *location).collect();

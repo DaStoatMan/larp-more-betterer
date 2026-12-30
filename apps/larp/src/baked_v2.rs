@@ -1764,7 +1764,7 @@ fn observers(t: &mut Targets, o: &Originals, base: usize, size: usize, trace: bo
     }
     t.before(0x8317a0, camera);
     t.before(0x5a65430, h::audio_output_mode);
-    rt::prepare_baked(base, hash, env("LARP_FULL_REFLECTIONS").as_deref());
+    rt::prepare_baked(base, size, hash);
     t.before(0x1eea9e0, rt::on_sr_reset);
     t.before(0x358d170, rt::on_sr_destroy);
     if *map::ON {

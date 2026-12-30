@@ -808,6 +808,19 @@ mod tests {
     }
 
     #[test]
+    fn full_reflections_is_excluded_from_pipeline_intent_and_exports() {
+        let off = LmbDoc::parse("[graphics]\nfull_reflections = false\n");
+        let on = LmbDoc::parse("[graphics]\nfull_reflections = true\n");
+        let stock = pipeline_intent(&off, &[]);
+        let changed = pipeline_intent(&on, &pairs(&[("LARP_FULL_REFLECTIONS", "1")]));
+        assert_eq!(stock, changed);
+        let caps = fail_open_caps();
+        let exports = env_of(&resolve_pipeline(&changed, &caps));
+        assert_eq!(exports, env_of(&resolve_pipeline(&stock, &caps)));
+        assert!(exports.iter().all(|(key, _)| *key != "LARP_FULL_REFLECTIONS"));
+    }
+
+    #[test]
     fn an_environment_override_replaces_the_saved_choice_before_resolving() {
         let doc = LmbDoc::parse("[graphics]\nupscaler = \"dlss\"\nfg_backend = \"dlss_ngx\"\nfg_multiplier = \"2x\"\nlatency_mode = \"reflex\"\nmfg_unlocker = \"off\"\n");
         let intent = pipeline_intent(
