@@ -52,9 +52,13 @@ pub(crate) enum Call {
     /// A wait for a frame event that blocks (the flip event before each
     /// present).
     EventWait,
+    Latency,
+    Relay,
+    Dxgi,
+    Drain,
 }
 
-const CALLS: usize = 6;
+const CALLS: usize = 10;
 const NAMES: [&str; CALLS] = [
     "ExecuteCommandLists",
     "a queue's Signal",
@@ -62,6 +66,10 @@ const NAMES: [&str; CALLS] = [
     "the present",
     "polls of a frame event",
     "blocking waits for a frame event",
+    "present subset: latency handle",
+    "present subset: flight relay",
+    "present subset: DXGI Present",
+    "present subset: vblank drain",
 ];
 
 /// Something the title's threads do in a frame, placed in the frame by
@@ -109,6 +117,15 @@ static IN: [[AtomicU64; 3]; CALLS] = [const { [const { AtomicU64::new(0) }; 3] }
 /// microseconds asleep.
 static SLEPT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
+// Origin, vblank and flip/later events, split by stale generation vs already handed out.
+static MISSED: [[AtomicU64; 3]; 2] = [const { [const { AtomicU64::new(0) }; 3] }; 2];
+
+pub(crate) fn missed_publication(kind: u32, current: bool) {
+    if crate::cardzones::times() {
+        MISSED[current as usize][kind.min(2) as usize].fetch_add(1, Relaxed);
+    }
+}
+
 thread_local! {
     /// Whether this thread is inside a call counted here: a call of the
     /// title's that another one makes (the extended form of one) counts
@@ -137,12 +154,28 @@ impl Drop for Timed {
     fn drop(&mut self) {
         let Some((what, since)) = self.0 else { return };
         INSIDE.set(false);
-        let us = since.elapsed().as_micros() as u64;
-        let sum = &IN[what as usize];
-        sum[0].fetch_add(1, Relaxed);
-        sum[1].fetch_add(us, Relaxed);
-        sum[2].fetch_max(us, Relaxed);
+        record(what, since);
     }
+}
+
+fn record(what: Call, since: Instant) {
+    let us = since.elapsed().as_micros() as u64;
+    let sum = &IN[what as usize];
+    sum[0].fetch_add(1, Relaxed);
+    sum[1].fetch_add(us, Relaxed);
+    sum[2].fetch_max(us, Relaxed);
+}
+
+/// Time nested work without clearing the outer Present call's recursion guard.
+#[inline]
+pub(crate) fn present_part<T>(what: Call, run: impl FnOnce() -> T) -> T {
+    if !crate::cardzones::times() {
+        return run();
+    }
+    let since = Instant::now();
+    let result = run();
+    record(what, since);
+    result
 }
 
 /// A wait for a frame event slept `us` microseconds.
@@ -339,6 +372,10 @@ pub(crate) fn report(frames: f64) {
         })
         .collect();
     let [slept, slept_us] = SLEPT.each_ref().map(|c| c.swap(0, Relaxed));
+    let [stale, repeated] = MISSED.each_ref().map(|row| row.each_ref().map(|n| n.swap(0, Relaxed)));
+    if stale != [0; 3] || repeated != [0; 3] {
+        tracing::info!(?stale, ?repeated, "frame waits without tick advancement [origin, vblank, flip+] (LARP_CARD_TIMES)");
+    }
     let mut sums = std::mem::take(&mut FENCES.lock().unwrap_or_else(|e| e.into_inner()).sums);
     sums.sort_by_key(|s| std::cmp::Reverse(s.1[0]));
     let fences: Vec<String> = sums

@@ -23123,7 +23123,9 @@ fn telemetry_json(fields: &[(&str, String)]) -> String {
 fn pace_presents(flights: &mut std::collections::VecDeque<u64>, most: usize) {
     while let Some(oldest) = excess_flight(flights, FINISHED.load(Ordering::Acquire), most) {
         PACED_WAITS.fetch_add(1, Ordering::Relaxed);
-        relay_wait(WHY_SYNC, |_| FINISHED.load(Ordering::Acquire) >= oldest);
+        crate::framewaits::present_part(crate::framewaits::Call::Relay, || {
+            relay_wait(WHY_SYNC, |_| FINISHED.load(Ordering::Acquire) >= oldest)
+        });
     }
 }
 
@@ -26038,10 +26040,11 @@ impl Host {
         let (width, height, format) = (p.width, p.height, p.format);
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
+            use crate::framewaits::{Call, present_part};
             // One bounded wait per plain native present, before taking a back buffer.
             // Never wait for a proxy or a generated frame. Retire a failed handle.
             if !streamline && !xefg && let Some(wait) = &p.latency
-                && WaitForSingleObject(wait.0, 100) != windows::Win32::Foundation::WAIT_OBJECT_0
+                && present_part(Call::Latency, || WaitForSingleObject(wait.0, 100)) != windows::Win32::Foundation::WAIT_OBJECT_0
             {
                 p.latency = None;
                 tracing::warn!("native swap-chain latency wait failed or timed out");
@@ -26379,7 +26382,7 @@ impl Host {
                     });
                     if copied {
                         larp_core::flight::note_present_call();
-                        let hr = turn.present_swap_chain(|| p.swap_chain.Present(sync_interval, flags));
+                        let hr = turn.present_swap_chain(|| present_part(Call::Dxgi, || p.swap_chain.Present(sync_interval, flags)));
                         presented(hr);
                         turn.presented();
                         hr
@@ -26389,7 +26392,7 @@ impl Host {
                     }
                 } else {
                     larp_core::flight::note_present_call();
-                    let hr = self.with_present(|| p.swap_chain.Present(sync_interval, flags));
+                    let hr = self.with_present(|| present_part(Call::Dxgi, || p.swap_chain.Present(sync_interval, flags)));
                     presented(hr);
                     hr
                 };
@@ -26405,7 +26408,7 @@ impl Host {
                 }
                 held
             });
-            drain_flips(&p.swap_chain, held);
+            present_part(Call::Drain, || drain_flips(&p.swap_chain, held));
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));

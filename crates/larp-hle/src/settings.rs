@@ -2684,7 +2684,7 @@ unsafe fn give_due(manager: usize, mut guard: std::sync::MutexGuard<'_, Option<S
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
-    let mut live_frame_rate: Option<Option<u32>> = None;
+    let mut live_frame_rate = None;
     for (i, pick) in due.picks {
         let o = &mut s.opts[i];
         o.running = pick;
@@ -2696,6 +2696,10 @@ unsafe fn give_due(manager: usize, mut guard: std::sync::MutexGuard<'_, Option<S
         };
         if o.def.target.in_block() {
             let explicit = pick.map(|i| o.def.choices[i].value).or(queued_exact);
+            if o.def.key == "frame_rate" {
+                // The stock block value belongs to the title, not to the user's cap.
+                live_frame_rate = Some((explicit, o.title));
+            }
             if let Some(at) = o.field_at() {
                 raw_overrides(|raw| raw.stamps.retain(|stamp| stamp.at != at));
                 if at == BVH_QUALITY_AT {
@@ -2713,12 +2717,7 @@ unsafe fn give_due(manager: usize, mut guard: std::sync::MutexGuard<'_, Option<S
                     raw_overrides(|raw| raw.note_given(at, ours));
                 }
                 given.push(format!("{}={}", o.def.key, o.number(v)));
-                if o.def.key == "frame_rate" {
-                    live_frame_rate = Some(Some(v.round() as u32));
-                }
             }
-        } else if o.def.key == "frame_rate" {
-            live_frame_rate = Some(None);
         }
     }
     for at in raw_due {
@@ -2726,6 +2725,9 @@ unsafe fn give_due(manager: usize, mut guard: std::sync::MutexGuard<'_, Option<S
         let (target, value, ours) = match s.opts.iter().find(|o| o.field_at() == Some(at)) {
             Some(o) => {
                 let explicit = stamp.or_else(|| o.written());
+                if o.def.key == "frame_rate" {
+                    live_frame_rate = Some((explicit, o.title));
+                }
                 if o.def.key == "lod_scale" {
                     lod_pick(explicit);
                 }
@@ -2740,11 +2742,13 @@ unsafe fn give_due(manager: usize, mut guard: std::sync::MutexGuard<'_, Option<S
         given.push(format!("raw@{at:#x}={v}"));
     }
     drop(guard);
+    match live_frame_rate {
+        Some((Some(fps), _)) => larp_gpu::frame::apply_live_fps(Some(fps.round() as u32)),
+        Some((None, stock)) => larp_gpu::frame::restore_title_fps(stock.map(|fps| fps.round() as u32)),
+        None => {}
+    }
     if given.is_empty() {
         return;
-    }
-    if let Some(fps) = live_frame_rate {
-        larp_gpu::frame::apply_live_fps(fps);
     }
     // SAFETY: the manager's vtable and its set slot (the table); the set
     // reads the copy (frame_settings_copy into its pending block) and does

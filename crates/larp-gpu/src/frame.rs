@@ -150,6 +150,8 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 struct Clock {
     start: Instant,
     interval: Duration,
+    /// Last title request, even when an explicit cap masked it.
+    requested: Duration,
     /// The tick number at `start` (ticks go on across interval changes).
     first: u64,
     generation: u64,
@@ -257,9 +259,15 @@ pub fn set_pacing(mode: PacingMode, fps: Option<f64>) {
     let target_us = fps
         .filter(|f| f.is_finite() && (1.0..=1000.0).contains(f))
         .map_or(0, |f| (1_000_000.0 / f).round().max(1_000.0) as u64);
-    PACING_MODE.store(mode as u8, Ordering::Release);
+    // Serialize the pair and phase reset with non-cap wait planning.
+    let mut pacer = PACER.lock().unwrap_or_else(|e| e.into_inner());
+    if pacing_mode() == mode && PACING_TARGET_US.load(Ordering::Acquire) == target_us {
+        return;
+    }
     PACING_TARGET_US.store(target_us, Ordering::Release);
-    PACER.lock().unwrap_or_else(|e| e.into_inner()).reset();
+    pacer.reset();
+    PACING_MODE.store(mode as u8, Ordering::Release);
+    drop(pacer);
     tracing::info!(?mode, target_us, "frame pacing: updated live");
 }
 
@@ -634,6 +642,7 @@ impl Clock {
         Self {
             start: now,
             interval,
+            requested: SIXTIETH,
             first,
             generation,
         }
@@ -751,14 +760,12 @@ fn ensure_startup_override_initialized() {
 /// Applies a saved or environment-supplied startup cap immediately and keeps it
 /// across subsequent title `SetFrameIntervalX` calls until changed in F10.
 pub fn apply_startup_fps(fps: Option<u32>) {
-    ensure_startup_override_initialized();
-    let mut clock = clock();
     let Some(fps) = fps.filter(|&f| f > 0) else {
-        STARTUP_OVERRIDE_US.store(0, Ordering::Release);
-        drop(clock);
-        follow_auto_vrr();
+        restore_title_fps(None);
         return;
     };
+    ensure_startup_override_initialized();
+    let mut clock = clock();
     let us = fps_to_interval_us(fps);
     STARTUP_OVERRIDE_US.store(us, Ordering::Release);
     let interval = Duration::from_micros(us);
@@ -775,14 +782,12 @@ pub fn apply_startup_fps(fps: Option<u32>) {
 /// Applies a live `frame_rate` cap from settings immediately and persists it
 /// across subsequent title `SetFrameIntervalX` calls until cleared (`None`).
 pub fn apply_live_fps(fps: Option<u32>) {
-    ensure_startup_override_initialized();
-    let mut clock = clock();
     let Some(fps) = fps.filter(|&f| f > 0) else {
-        STARTUP_OVERRIDE_US.store(0, Ordering::Release);
-        drop(clock);
-        follow_auto_vrr();
+        restore_title_fps(None);
         return;
     };
+    ensure_startup_override_initialized();
+    let mut clock = clock();
     let us = fps_to_interval_us(fps);
     STARTUP_OVERRIDE_US.store(us, Ordering::Release);
     let interval = Duration::from_micros(us);
@@ -792,16 +797,31 @@ pub fn apply_live_fps(fps: Option<u32>) {
     tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
 }
 
-fn set_clock_interval(clock: &mut Option<Clock>, interval: Duration) {
+/// A settings reset can supply the original title row before SetFrameIntervalX
+/// runs again. Restore it without pinning subsequent title requests or Auto VRR.
+pub fn restore_title_fps(stock: Option<u32>) {
+    ensure_startup_override_initialized();
+    let mut guard = clock();
+    STARTUP_OVERRIDE_US.store(0, Ordering::Release);
+    let interval = stock.filter(|&fps| fps > 0)
+        .map(|fps| Duration::from_micros(fps_to_interval_us(fps)))
+        .or_else(|| guard.as_ref().map(|c| c.requested));
+    if let Some(interval) = interval {
+        set_clock_interval(&mut guard, interval).requested = interval;
+    }
+    drop(guard);
+    follow_auto_vrr();
+}
+
+fn set_clock_interval(clock: &mut Option<Clock>, interval: Duration) -> &mut Clock {
     let now = Instant::now();
     let first = last_handed_out();
-    match clock.as_mut() {
-        Some(c) => {
-            c.interval = interval;
-            c.rebase(now, first);
-        }
-        None => *clock = Some(Clock::new(now, interval, first, 1)),
+    let c = clock.get_or_insert_with(|| Clock::new(now, interval, first, 1));
+    if c.interval != interval {
+        c.interval = interval;
+        c.rebase(now, first);
     }
+    c
 }
 
 fn effective_interval_us(asked_us: u32) -> Duration {
@@ -809,6 +829,10 @@ fn effective_interval_us(asked_us: u32) -> Duration {
     if override_us != 0 {
         return Duration::from_micros(override_us);
     }
+    requested_interval(asked_us)
+}
+
+fn requested_interval(asked_us: u32) -> Duration {
     match asked_us {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
@@ -832,7 +856,7 @@ pub(crate) extern "system" fn set_interval(
     ensure_startup_override_initialized();
     let mut clock = clock();
     let interval = effective_interval_us(length);
-    set_clock_interval(&mut clock, interval);
+    set_clock_interval(&mut clock, interval).requested = requested_interval(length);
     drop(clock);
     tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
     S_OK
@@ -891,10 +915,12 @@ fn next_tick(kind: u32) -> Tick {
 fn publish(kind: u32, tick: &Tick) -> bool {
     let guard = clock();
     let current = guard.as_ref().is_some_and(|c| c.generation == tick.generation);
-    if current {
-        last(kind).fetch_max(tick.tick, Ordering::Relaxed);
+    let advanced = current && last(kind).fetch_max(tick.tick, Ordering::Relaxed) < tick.tick;
+    drop(guard);
+    if !advanced {
+        crate::framewaits::missed_publication(kind, current);
     }
-    current
+    advanced
 }
 
 #[cfg(test)]
@@ -940,9 +966,15 @@ pub(crate) extern "system" fn wait(
     })
 }
 
+fn plan_wait(kind: u32, heal: impl FnOnce()) -> Tick {
+    // Recover a missed WM_ACTIVATE before choosing a background deadline.
+    heal();
+    next_tick(kind)
+}
+
 fn wait_for(kind: u32, timeout_ms: u32, flags: u32, begin: impl FnOnce(u64)) -> HRESULT {
     let origin = kind == ORIGIN;
-    let mut next = next_tick(kind);
+    let mut next = plan_wait(kind, crate::host::heal_window_focus);
     let limit = Duration::from_millis(u64::from(timeout_ms));
     let is_blocking_wait = limit >= next.interval;
     // A poll: its time is up before the clock's next tick can come.
@@ -951,17 +983,21 @@ fn wait_for(kind: u32, timeout_ms: u32, flags: u32, begin: impl FnOnce(u64)) -> 
     } else {
         crate::framewaits::Call::EventWait
     });
-    let mode = pacing_mode();
-    if !origin && is_blocking_wait && mode != PacingMode::Cap {
+    let mut paced = false;
+    if !origin && is_blocking_wait && pacing_mode() != PacingMode::Cap {
+        let mut pacer = PACER.lock().unwrap_or_else(|e| e.into_inner());
+        let mode = pacing_mode();
         let explicit = match PACING_TARGET_US.load(Ordering::Acquire) {
             0 => None,
             us => Some(Duration::from_micros(us)),
         };
-        let now = Instant::now();
-        let mut pacer = PACER.lock().unwrap_or_else(|e| e.into_inner());
-        pacer.follow(next.generation);
-        next.wait = pacer.pace_clamped(mode, now, next.interval, explicit, limit);
-    } else if limit >= next.wait
+        if mode != PacingMode::Cap {
+            pacer.follow(next.generation);
+            next.wait = pacer.pace_clamped(mode, Instant::now(), next.interval, explicit, limit);
+            paced = true;
+        }
+    }
+    if !paced && limit >= next.wait
         && next.tick > last(kind).load(Ordering::Relaxed) + 1
     {
         // A blocking wait for an event that has happened since the last wait
@@ -973,7 +1009,6 @@ fn wait_for(kind: u32, timeout_ms: u32, flags: u32, begin: impl FnOnce(u64)) -> 
         next.wait = Duration::ZERO;
     }
     crate::framewaits::slept(next.wait.min(limit).as_micros() as u64);
-    crate::host::heal_window_focus();
     let calm = sleeps_without_spin(unfocused_throttled(), INPUT_HELD.load(Ordering::Acquire), loading_cap());
     let hr = if next.wait > limit {
         sleep_for(limit, calm);
@@ -1583,25 +1618,28 @@ pub(crate) mod tests {
         calm_schedule();
     }
 
-    // These tests characterize v0.9.7 before changing the pacing policy.
     #[test]
-    fn clearing_live_fps_keeps_the_active_interval_until_the_title_reissues_it() {
+    fn clearing_live_fps_restores_the_latest_masked_title_request_immediately() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         calm_schedule();
         let ask = || set_interval(std::ptr::null(), std::ptr::null(), 16_667, 1, 0);
         assert_eq!(ask(), S_OK);
         apply_live_fps(Some(30));
+        assert_eq!(set_interval(std::ptr::null(), std::ptr::null(), 12_500, 1, 0), S_OK);
+        assert_eq!(title_interval(), Duration::from_micros(33_333));
         apply_live_fps(None);
         let after_clear = title_interval();
+        restore_title_fps(Some(50));
+        assert_eq!(title_interval(), Duration::from_millis(20));
         assert_eq!(ask(), S_OK);
         let after_request = title_interval();
         calm_schedule();
-        assert_eq!(after_clear, Duration::from_micros(33_333));
+        assert_eq!(after_clear, Duration::from_micros(12_500));
         assert_eq!(after_request, Duration::from_micros(16_667));
     }
 
     #[test]
-    fn repeated_title_request_retires_an_in_flight_wait_at_the_same_rate() {
+    fn repeated_title_request_preserves_an_in_flight_wait_at_the_same_rate() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         calm_schedule();
         let ask = || set_interval(std::ptr::null(), std::ptr::null(), 16_667, 1, 0);
@@ -1612,8 +1650,8 @@ pub(crate) mod tests {
         let accepted = publish(2, &planned);
         calm_schedule();
         assert_eq!(planned.interval, current.interval);
-        assert_ne!(planned.generation, current.generation);
-        assert!(!accepted);
+        assert_eq!(planned.generation, current.generation);
+        assert!(accepted);
     }
 
     #[test]
@@ -1625,8 +1663,7 @@ pub(crate) mod tests {
         set_window_focused(false);
         let before_heal = next_tick(2);
         // Feed the state change a Win32 foreground check would report.
-        set_window_focused(true);
-        let after_heal = next_tick(2);
+        let after_heal = plan_wait(2, || set_window_focused(true));
         let accepted = publish(2, &before_heal);
         calm_schedule();
         assert_eq!(before_heal.interval, Duration::from_millis(50));
@@ -1635,7 +1672,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn overlapping_same_kind_waits_can_both_publish_the_same_tick() {
+    fn unchanged_pacing_settings_preserve_phase_and_changed_target_resets_it() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = pacing_mode();
+        let target = PACING_TARGET_US.load(Ordering::Acquire);
+        set_pacing(PacingMode::Static, Some(60.0));
+        let deadline = Instant::now();
+        let phase = || PACER.lock().unwrap_or_else(|e| e.into_inner());
+        phase().static_deadline = Some(deadline);
+        set_pacing(PacingMode::Static, Some(60.0));
+        let kept = phase().static_deadline;
+        set_pacing(PacingMode::Static, Some(50.0));
+        let changed = phase().static_deadline;
+        set_pacing(old, (target != 0).then(|| 1_000_000.0 / target as f64));
+        assert_eq!(kept, Some(deadline));
+        assert_eq!(changed, None);
+    }
+
+    #[test]
+    fn overlapping_same_kind_waits_advance_the_tick_only_once() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Interleave both plans before either publishes at one fixed instant.
         let now = Instant::now();
@@ -1650,7 +1705,7 @@ pub(crate) mod tests {
         let after = last(kind).swap(before, Ordering::Relaxed);
         *clock() = old_clock;
         assert_eq!(a, b);
-        assert_eq!(outcomes, (true, true));
+        assert_eq!(outcomes, (true, false));
         assert_eq!(after, before + 1);
     }
 

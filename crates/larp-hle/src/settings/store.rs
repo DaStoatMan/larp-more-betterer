@@ -112,7 +112,8 @@ pub(super) fn write_value(s: &mut State, key: &str, to: Option<&str>) -> std::io
 /// once, and given to the title at once or at the next start.
 pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     let opt = &s.opts[o];
-    if opt_lock(s, o).is_some() || (opt.env.is_none() && opt.wanted == to) {
+    let clear_exact_fps = opt.def.key == "frame_rate" && to.is_none() && opt.launch_value.is_some();
+    if opt_lock(s, o).is_some() || (opt.env.is_none() && opt.wanted == to && !clear_exact_fps) {
         return;
     }
     let (was, def) = (opt.text(opt.wanted), opt.def);
@@ -521,9 +522,9 @@ mod tests {
     }
 
     #[test]
-    fn clearing_the_frame_rate_row_restores_stock_but_leaves_the_runtime_override_armed() {
+    fn clearing_the_frame_rate_row_restores_stock_and_auto_vrr() {
         use larp_gpu::pacing::{CapRequest, request};
-        if alone("clearing_the_frame_rate_row_restores_stock_but_leaves_the_runtime_override_armed") {
+        if alone("clearing_the_frame_rate_row_restores_stock_and_auto_vrr") {
             return;
         }
         larp_gpu::frame::apply_live_fps(None);
@@ -543,8 +544,18 @@ mod tests {
         change(menu.state(), index, None);
         assert_eq!(menu.frame(Instant::now()), 1);
         assert_eq!(menu.given("frame_rate"), 60.0);
+        assert_eq!(request(), CapRequest::Auto);
+        menu.take();
+
+        // Arbitrary rates have no menu pick, so clearing one also looks like None.
+        apply_continuous(menu.state(), index, 73.0);
+        assert_eq!(menu.frame(Instant::now()), 1);
+        assert_eq!(menu.given("frame_rate"), 73.0);
         assert_eq!(request(), CapRequest::Off);
-        larp_gpu::frame::apply_live_fps(None);
+        menu.take();
+        change(menu.state(), index, None);
+        assert_eq!(menu.frame(Instant::now()), 1);
+        assert_eq!(menu.given("frame_rate"), 60.0);
         assert_eq!(request(), CapRequest::Auto);
     }
 
