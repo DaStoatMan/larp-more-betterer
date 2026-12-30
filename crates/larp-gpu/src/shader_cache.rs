@@ -5783,6 +5783,9 @@ mod cert_tests {
         assert_eq!(profile(&[("LARP_FLM3", "on")]), unset);
         assert_ne!(profile(&[("LARP_FLM3", "0")]), unset);
         assert_eq!(profile(&[("LARP_FLM3", "off")]), profile(&[("LARP_FLM3", "0")]));
+        assert_eq!(profile(&[("LARP_FULL_REFLECTIONS", "0")]), unset);
+        assert_eq!(profile(&[("LARP_FULL_REFLECTIONS", "1")]), unset);
+        assert_eq!(profile(&[("LARP_FULL_REFLECTIONS", "on")]), unset);
     }
 
     #[test]

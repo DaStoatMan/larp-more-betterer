@@ -63,7 +63,9 @@ pub(super) unsafe fn prepare(base: usize, size: usize, hash: &str) -> Result<Pat
     if BASE + SIZE > size {
         return Err("reflection quality table is outside the image");
     }
-    let start = base.checked_add(BASE).and_then(|start| start.checked_add(SIZE).map(|_| start))
+    let start = base
+        .checked_add(BASE)
+        .and_then(|start| start.checked_add(SIZE).map(|_| start))
         .ok_or("invalid reflection quality table address")?;
     let stock = unsafe { (start as *const [u8; SIZE]).read() };
     let full = patched(&stock)?;
@@ -76,6 +78,9 @@ impl Patch {
     pub(super) unsafe fn apply(self) -> Result<(), larp_loader::DetourError> {
         if let Some(full) = self.full {
             unsafe { larp_loader::patch_data(self.start, &self.stock, &full) }?;
+        } else if unsafe { (self.start as *const [u8; SIZE]).read() } != self.stock {
+            // Even a no-op must still match the baseline the controllers will capture.
+            return Err(larp_loader::DetourError::OtherCode(self.start));
         }
         Ok(())
     }
@@ -109,6 +114,40 @@ mod tests {
     }
 
     #[test]
+    fn stale_stock_and_already_full_tables_are_rejected_without_writes() {
+        let _serial = super::super::title_guard::serial();
+        let image = super::super::title_guard::Guarded::new(BASE + SIZE);
+        let table = (image.base + BASE) as *mut [u8; SIZE];
+        for initial in [stock(), patched(&stock()).unwrap().unwrap()] {
+            for offset in [
+                GRID,
+                STRIDE + GRID + 4,
+                2 * STRIDE + GRID + 8,
+                3 * STRIDE + GRID,
+                SIZE - 1,
+            ] {
+                unsafe {
+                    table.write(initial);
+                    let patch = prepare(image.base, BASE + SIZE, larp_game::RETAIL_BLAKE3).unwrap();
+                    let mut changed = initial;
+                    changed[offset] ^= 1;
+                    table.write(changed);
+                    assert!(patch.apply().is_err());
+                    assert_eq!(table.read(), changed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn address_overflow_is_rejected_before_reading_the_table() {
+        assert_eq!(
+            unsafe { prepare(usize::MAX - BASE, BASE + SIZE, larp_game::RETAIL_BLAKE3) }.err(),
+            Some("invalid reflection quality table address"),
+        );
+    }
+
+    #[test]
     fn refuses_short_mixed_or_unexpected_rows() {
         let stock = stock();
         assert!(patched(&stock[..SIZE - 1]).is_err());
@@ -124,7 +163,13 @@ mod tests {
 
     #[test]
     fn refuses_to_read_an_unknown_or_truncated_image() {
-        assert_eq!(unsafe { prepare(0, BASE + SIZE, "unknown") }.err(), Some("unsupported retail build"));
-        assert_eq!(unsafe { prepare(0, BASE + SIZE - 1, larp_game::RETAIL_BLAKE3) }.err(), Some("reflection quality table is outside the image"));
+        assert_eq!(
+            unsafe { prepare(0, BASE + SIZE, "unknown") }.err(),
+            Some("unsupported retail build")
+        );
+        assert_eq!(
+            unsafe { prepare(0, BASE + SIZE - 1, larp_game::RETAIL_BLAKE3) }.err(),
+            Some("reflection quality table is outside the image")
+        );
     }
 }

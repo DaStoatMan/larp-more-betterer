@@ -429,13 +429,19 @@ pub fn pane_seen_whole(pane: usize) {
 }
 
 unsafe fn sync_pane_picks(base: usize) {
+    if base != 0 && PANE_PICKS.load(Acquire) != 0 {
+        unsafe { publish_pane_picks(active_grid(base)) };
+    }
+}
+
+unsafe fn publish_pane_picks(grid: Option<(usize, [u32; 3])>) {
     let picks = PANE_PICKS.load(Acquire);
-    if picks == 0 || base == 0 {
+    if picks == 0 {
         return;
     }
-    let row = unsafe { active_grid_row(base) };
     for (pane, shift) in PANE_GRID_SHIFTS.into_iter().enumerate() {
-        let full = row.is_some_and(|row| unsafe { read::<u32>(base, row + shift) } == 0);
+        let index = (shift - OPAQUE_GRID_SHIFT) / std::mem::size_of::<u32>();
+        let full = grid.is_some_and(|(_, flags)| flags[index] == 0);
         unsafe { write(picks, pane, u8::from(full)) };
     }
 }
@@ -740,21 +746,27 @@ unsafe fn guard_q3(base: usize) -> u32 {
     n
 }
 
-unsafe fn active_grid_row(base: usize) -> Option<usize> {
+unsafe fn active_grid(base: usize) -> Option<(usize, [u32; 3])> {
     let tier = unsafe { read::<i32>(base, GI_TIER) };
-    GI_ROWS.get(tier as usize).copied()
+    let row = *GI_ROWS.get(tier as usize)?;
+    Some((row, unsafe { read(base, row + OPAQUE_GRID_SHIFT) }))
 }
 
 unsafe fn sync_upscale(base: usize) {
-    unsafe { sync_pane_picks(base) };
-    if UPSCALE_OK.load(Relaxed) {
+    let upscale = UPSCALE_OK.load(Relaxed);
+    if base == 0 || (!upscale && PANE_PICKS.load(Acquire) == 0) {
+        return;
+    }
+    let grid = unsafe { active_grid(base) };
+    unsafe { publish_pane_picks(grid) };
+    if upscale {
         unsafe {
             let full_detail = FULL_REFLECTIONS.load(Relaxed);
-            let (full_grid, opaque_full) = active_grid_row(base).map_or((false, false), |row| {
-                let flags = read::<[u32; 3]>(base, row + OPAQUE_GRID_SHIFT);
-                let safe = row != Q3 || q3_ready() || !full_detail && FULL_RATE.load(Relaxed);
+            let full_rate = FULL_RATE.load(Relaxed);
+            let (full_grid, opaque_full) = grid.map_or((false, false), |(row, flags)| {
+                let safe = row != Q3 || q3_ready() || full_detail || full_rate;
                 // Without the boot override, pane resolves keep their independent rate.
-                let opaque = safe && (full_detail || FULL_RATE.load(Relaxed) || row == Q3) && flags[0] == 0;
+                let opaque = safe && (full_detail || full_rate || row == Q3) && flags[0] == 0;
                 (opaque && (!full_detail || flags == [0; 3]), opaque)
             });
             write(base, SR_UPSCALE, u8::from(!full_grid));
@@ -951,8 +963,13 @@ unsafe fn prepare_reflections(base: usize, size: usize, hash: &str, requested: b
 }
 
 unsafe fn keep_full_detail_grids(base: usize) {
-    for row in HALF_RATE_ROWS {
-        unsafe { write(base, row + OPAQUE_GRID_SHIFT, [0u32; 3]) };
+    for row in GI_ROWS {
+        unsafe {
+            write(base, row + OPAQUE_GRID_SHIFT, [0u32; 3]);
+            for shift in PANE_GRID_SHIFTS {
+                write(base, row + shift, 0u32);
+            }
+        }
     }
 }
 
@@ -1821,6 +1838,63 @@ mod tests {
             assert!(larp_gpu::rrhit::full_res_reflections());
             assert_eq!(read::<[u8; PANES]>(picks, 0), [1, 0]);
         }
+    }
+
+    #[test]
+    fn full_detail_upscale_follows_each_active_row_and_rejects_invalid_tiers() {
+        let title = testing::ReflectionTitle::baked(larp_game::RETAIL_BLAKE3, true, true, None);
+        let base = BASE.load(Relaxed);
+        assert!(FULL_REFLECTIONS.load(Relaxed));
+        title.enable_q3();
+        let picks = PANE_PICKS.load(Acquire);
+        assert_ne!(picks, 0);
+
+        for tier in [0i32, 1, 2, 3] {
+            unsafe {
+                write(base, GI_TIER, tier);
+                write(base, SR_UPSCALE, 1u8);
+                sync_upscale(base);
+                assert_eq!(read::<u8>(base, SR_UPSCALE), 0, "full-detail tier {tier}");
+                assert!(larp_gpu::rrhit::full_res_reflections());
+            }
+        }
+
+        unsafe {
+            write(base, GI_TIER, 2i32);
+            write(base, GI_ROWS[2] + PANE_GRID_SHIFTS[0], 1u32);
+            sync_upscale(base);
+            assert_eq!(read::<u8>(base, SR_UPSCALE), 1);
+            assert!(larp_gpu::rrhit::full_res_reflections());
+            assert_eq!(read::<[u8; PANES]>(picks, 0), [0, 1]);
+
+            for tier in [-1i32, 4, i32::MAX] {
+                write(base, GI_TIER, tier);
+                write(base, SR_UPSCALE, 0u8);
+                sync_armed_frame(base);
+                assert_eq!(read::<u8>(base, SR_UPSCALE), 1);
+                assert!(!larp_gpu::rrhit::full_res_reflections());
+                assert_eq!(read::<[u8; PANES]>(picks, 0), [0, 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn full_detail_keeps_q3_grid_when_ultra_gi_guard_is_not_armed() {
+        let title = testing::ReflectionTitle::baked(larp_game::RETAIL_BLAKE3, true, true, None);
+        let base = BASE.load(Relaxed);
+        assert!(!q3_ready());
+        unsafe {
+            write(base, GI_TIER, 3i32);
+            write(base, Q3 + OPAQUE_GRID_SHIFT, [1u32; 3]);
+            write(base, Q3 + PANE_GRID_SHIFTS[0], 1u32);
+            write(base, Q3 + PANE_GRID_SHIFTS[1], 1u32);
+            on_sr_reset(std::ptr::null_mut());
+            assert_eq!(read::<[u32; 3]>(base, Q3 + OPAQUE_GRID_SHIFT), [0; 3]);
+            assert_eq!(read::<u32>(base, Q3 + PANE_GRID_SHIFTS[0]), 0);
+            assert_eq!(read::<u32>(base, Q3 + PANE_GRID_SHIFTS[1]), 0);
+            assert_eq!(read::<u8>(base, SR_UPSCALE), 0);
+        }
+        drop(title);
     }
 
     #[test]
