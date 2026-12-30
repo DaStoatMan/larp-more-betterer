@@ -6,7 +6,7 @@ use std::{
 
 const MANIFEST_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="0.9.6.0" processorArchitecture="amd64" name="LarpMoreBetter.LmbLauncher" type="win32"/>
+  <assemblyIdentity version="@VERSION@.0" processorArchitecture="amd64" name="LarpMoreBetter.LmbLauncher" type="win32"/>
   <description>LMB Launcher</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -28,8 +28,8 @@ const RC_SOURCE: &str = r#"1 24 "lmb-launcher.manifest"
 1 ICON "lmb-launcher.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,9,6,0
-PRODUCTVERSION 0,9,6,0
+FILEVERSION @NUMERIC_VERSION@,0
+PRODUCTVERSION @NUMERIC_VERSION@,0
 FILEFLAGSMASK 0x3f
 FILEFLAGS 0x0
 FILEOS 0x40004
@@ -42,11 +42,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Larp More Better\0"
       VALUE "FileDescription", "LMB Launcher\0"
-      VALUE "FileVersion", "0.9.6.0\0"
+      VALUE "FileVersion", "@VERSION@.0\0"
       VALUE "InternalName", "larp-launcher\0"
       VALUE "OriginalFilename", "larp-launcher.exe\0"
       VALUE "ProductName", "Larp More Better\0"
-      VALUE "ProductVersion", "0.9.6\0"
+      VALUE "ProductVersion", "@VERSION@\0"
     END
   END
   BLOCK "VarFileInfo"
@@ -173,9 +173,13 @@ fn main() {
             let ico_path = out_dir.join("lmb-launcher.ico");
             let rc_path = out_dir.join("lmb-launcher.rc");
             let res_path = out_dir.join("lmb-launcher.res");
-            let _ = fs::write(&manifest_path, MANIFEST_XML);
+            let version = env!("CARGO_PKG_VERSION");
+            let _ = fs::write(&manifest_path, MANIFEST_XML.replace("@VERSION@", version));
             let _ = fs::write(&ico_path, generate_ico());
-            let _ = fs::write(&rc_path, RC_SOURCE);
+            let resource = RC_SOURCE
+                .replace("@VERSION@", version)
+                .replace("@NUMERIC_VERSION@", &version.replace('.', ","));
+            let _ = fs::write(&rc_path, resource);
             if let Some(res) = compile_rc(&out_dir, &rc_path, &res_path) {
                 println!("cargo:rustc-link-arg={}", res.display());
             }
