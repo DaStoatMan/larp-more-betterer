@@ -1583,6 +1583,77 @@ pub(crate) mod tests {
         calm_schedule();
     }
 
+    // These tests characterize v0.9.7 before changing the pacing policy.
+    #[test]
+    fn clearing_live_fps_keeps_the_active_interval_until_the_title_reissues_it() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        calm_schedule();
+        let ask = || set_interval(std::ptr::null(), std::ptr::null(), 16_667, 1, 0);
+        assert_eq!(ask(), S_OK);
+        apply_live_fps(Some(30));
+        apply_live_fps(None);
+        let after_clear = title_interval();
+        assert_eq!(ask(), S_OK);
+        let after_request = title_interval();
+        calm_schedule();
+        assert_eq!(after_clear, Duration::from_micros(33_333));
+        assert_eq!(after_request, Duration::from_micros(16_667));
+    }
+
+    #[test]
+    fn repeated_title_request_retires_an_in_flight_wait_at_the_same_rate() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        calm_schedule();
+        let ask = || set_interval(std::ptr::null(), std::ptr::null(), 16_667, 1, 0);
+        assert_eq!(ask(), S_OK);
+        let planned = next_tick(2);
+        assert_eq!(ask(), S_OK);
+        let current = next_tick(2);
+        let accepted = publish(2, &planned);
+        calm_schedule();
+        assert_eq!(planned.interval, current.interval);
+        assert_ne!(planned.generation, current.generation);
+        assert!(!accepted);
+    }
+
+    #[test]
+    fn recovering_focus_retires_a_wait_planned_at_the_background_cap() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        calm_schedule();
+        apply_live_fps(Some(60));
+        apply_unfocused_fps(Some(20));
+        set_window_focused(false);
+        let before_heal = next_tick(2);
+        // Feed the state change a Win32 foreground check would report.
+        set_window_focused(true);
+        let after_heal = next_tick(2);
+        let accepted = publish(2, &before_heal);
+        calm_schedule();
+        assert_eq!(before_heal.interval, Duration::from_millis(50));
+        assert_eq!(after_heal.interval, Duration::from_micros(16_667));
+        assert!(!accepted);
+    }
+
+    #[test]
+    fn overlapping_same_kind_waits_can_both_publish_the_same_tick() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Interleave both plans before either publishes at one fixed instant.
+        let now = Instant::now();
+        let interval = Duration::from_micros(16_667);
+        let kind = 2;
+        let before = last(kind).load(Ordering::Relaxed);
+        let local = Clock::new(now, interval, before, 1);
+        let a = local.next(now, interval, before);
+        let b = local.next(now, interval, before);
+        let old_clock = clock().replace(local);
+        let outcomes = (publish(kind, &a), publish(kind, &b));
+        let after = last(kind).swap(before, Ordering::Relaxed);
+        *clock() = old_clock;
+        assert_eq!(a, b);
+        assert_eq!(outcomes, (true, true));
+        assert_eq!(after, before + 1);
+    }
+
     #[test]
     fn override_flips_during_waits_never_stretch_a_wait_past_the_slow_interval() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());

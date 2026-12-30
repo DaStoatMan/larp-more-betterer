@@ -521,6 +521,34 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_frame_rate_row_restores_stock_but_leaves_the_runtime_override_armed() {
+        use larp_gpu::pacing::{CapRequest, request};
+        if alone("clearing_the_frame_rate_row_restores_stock_but_leaves_the_runtime_override_armed") {
+            return;
+        }
+        larp_gpu::frame::apply_live_fps(None);
+        larp_gpu::frame::set_pacing_token("auto_vrr");
+        assert_eq!(request(), CapRequest::Auto);
+
+        let mut menu = Menu::open("frame-rate-clear");
+        let index = menu.state().opts.iter().position(|o| o.def.key == "frame_rate").unwrap();
+        let at = menu.state().opts[index].field_at().unwrap();
+        menu.title_applies(&mut block_with(&[(at, 60)]));
+        menu.step("frame_rate", "30");
+        assert_eq!(menu.frame(Instant::now()), 1);
+        assert_eq!(menu.given("frame_rate"), 30.0);
+        assert_eq!(request(), CapRequest::Off);
+        menu.take();
+
+        change(menu.state(), index, None);
+        assert_eq!(menu.frame(Instant::now()), 1);
+        assert_eq!(menu.given("frame_rate"), 60.0);
+        assert_eq!(request(), CapRequest::Off);
+        larp_gpu::frame::apply_live_fps(None);
+        assert_eq!(request(), CapRequest::Auto);
+    }
+
+    #[test]
     fn an_explicit_lod_scale_outranks_view_distance_and_default_writes_one_once() {
         use larp_settings_core::registry::BlockKind;
         const AT: usize = 0x524;
